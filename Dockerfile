@@ -11,7 +11,7 @@
 #   install/upgrade step (`moodle-bootstrap`).
 #
 # Requirements come from Moodle's own admin/environment.xml for the target
-# release. Defaults target the latest stable Moodle, 5.2 (PHP 8.3-8.4).
+# release. Defaults target the latest stable Moodle, 5.3 (PHP 8.3-8.4).
 
 ARG PHP_VERSION=8.4
 ARG DEBIAN_RELEASE=trixie
@@ -65,8 +65,8 @@ ENV LANG=en_US.UTF-8
 ###############################################################################
 FROM base AS build
 
-# Git tag from https://github.com/moodle/moodle (e.g. v5.2.3).
-ARG MOODLE_VERSION=v5.2.3
+# Git tag from https://github.com/moodle/moodle (e.g. v5.3.2).
+ARG MOODLE_VERSION=v5.3.2
 # Optional sha256 of the release tarball, verified when set.
 ARG MOODLE_SHA256=
 
@@ -103,7 +103,7 @@ COPY docker/moodle/config.php /src/moodle/config.php
 ###############################################################################
 FROM base AS runtime
 
-ARG MOODLE_VERSION=v5.2.3
+ARG MOODLE_VERSION=v5.3.2
 LABEL org.opencontainers.image.title="moodle" \
       org.opencontainers.image.description="Moodle LMS" \
       org.opencontainers.image.source="https://github.com/vatusa/moodle-docker" \
