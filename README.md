@@ -3,7 +3,7 @@
 Production container image for [Moodle LMS](https://moodle.org), designed to
 deploy to Kubernetes through `gitops`.
 
-The default build is **Moodle 5.2.3 on PHP 8.4 (Debian trixie, Apache + mod_php)**.
+The default build is **Moodle 5.3.2 on PHP 8.4 (Debian trixie, Apache + mod_php)**.
 
 To try it locally (throwaway passwords, plain HTTP):
 
@@ -69,14 +69,14 @@ also be passed as `MOODLE_*_FILE`, a path to a file that holds the value.
 
 | Arg | Default | |
 |---|---|---|
-| `MOODLE_VERSION` | `v5.2.3` | Any tag from github.com/moodle/moodle |
+| `MOODLE_VERSION` | `v5.3.2` | Any tag from github.com/moodle/moodle |
 | `MOODLE_SHA256` | – | Checks the release tarball when set |
 | `PHP_VERSION` | `8.4` | Must be in the range the chosen Moodle release supports |
 | `DEBIAN_RELEASE` | `trixie` | |
 
 ## Requirements this image meets
 
-These come from `public/admin/environment.xml` in Moodle 5.2.3:
+These come from `public/admin/environment.xml` in Moodle 5.3.2:
 
 - PHP ≥ 8.3 (64-bit). 8.4 is supported.
 - Required extensions: iconv, mbstring, curl, openssl, ctype, zip, zlib, gd,
@@ -89,7 +89,7 @@ These come from `public/admin/environment.xml` in Moodle 5.2.3:
 - Dependencies installed with `composer install --no-dev --classmap-authoritative`.
   Moodle 5.1+ no longer commits `vendor/`.
 - Web root is `public/`, with the router configured.
-- Database: **MySQL ≥ 8.4**, MariaDB ≥ 10.11, PostgreSQL ≥ 16, or Aurora MySQL 8.0.
+- Database: **MySQL ≥ 8.4**, MariaDB ≥ 11.4, PostgreSQL ≥ 17, or Aurora MySQL 8.0.
 - Tools used from `config.php`: ghostscript, pdftoppm, graphviz, aspell,
   plus the `en_AU.UTF-8` locale that the `en` language pack needs.
 
@@ -107,6 +107,7 @@ installed on the host:
 | `deploy/.env.example` | Domain, Moodle version, admin/site details, SMTP, MySQL buffer pool, backup settings |
 | `deploy/init-secrets.sh` | Generates DB, root and admin passwords into `deploy/secrets/` (Docker secrets) |
 | `deploy/Caddyfile.example` | Site block for the host's Caddy |
+| `deploy/Caddyfile.cloudflare.example` | Host Caddy config when the DNS record is proxied by Cloudflare (origin certificate, real client IP from `CF-Connecting-IP`) |
 | `deploy/backup.sh` | Database dump + moodledata tarball, with retention |
 
 `deploy/.env`, `deploy/secrets/` and `deploy/backups/` are git-ignored.
@@ -126,15 +127,22 @@ reload it. Only ports 80 and 443 need to be open.
 The stack assumes Caddy is the only way in: Moodle trusts `X-Forwarded-For`
 and treats every request as HTTPS. Keep `MOODLE_HTTP_BIND` on `127.0.0.1`.
 
+**Behind Cloudflare's proxy**, use `Caddyfile.cloudflare.example` instead. It
+serves a Cloudflare Origin Certificate (set the zone's SSL mode to Full
+(strict)), trusts only Cloudflare's IP ranges, and passes the visitor's IP from
+`CF-Connecting-IP` to Moodle. Without it, Moodle logs every visitor as a
+Cloudflare address, which breaks login throttling and IP-based logs. Firewall
+ports 80/443 to Cloudflare's ranges so the origin can't be reached directly.
+
 ### Shipping a locally built image
 
 The droplet doesn't need to build anything. Compose looks for
-`${MOODLE_IMAGE}:${MOODLE_VERSION}` (default `vatusa/moodle:v5.2.3`), so tag the
+`${MOODLE_IMAGE}:${MOODLE_VERSION}` (default `vatusa/moodle:v5.3.2`), so tag the
 image to match `.env` before sending it:
 
 ```sh
-docker build --build-arg MOODLE_VERSION=v5.2.3 -t vatusa/moodle:v5.2.3 .
-docker save vatusa/moodle:v5.2.3 | ssh -C <droplet> docker load
+docker build --build-arg MOODLE_VERSION=v5.3.2 -t vatusa/moodle:v5.3.2 .
+docker save vatusa/moodle:v5.3.2 | ssh -C <droplet> docker load
 ssh <droplet> 'cd /opt/moodle-docker/deploy && docker compose up -d'
 ```
 
@@ -245,10 +253,10 @@ docker compose up -d
 
 ## Staying current
 
-Moodle ships a minor release (5.2.x) roughly every two months. Bump the
+Moodle ships a minor release (5.3.x) roughly every two months. Bump the
 `MOODLE_VERSION` default, rebuild, and run `moodle-bootstrap` to apply the
-upgrade. Moodle 5.3 (LTS) is due 2026-10-05. It needs its own requirements
-check against `public/admin/environment.xml` before switching.
+upgrade. A new major release (5.4 and later) needs its own requirements check
+against `public/admin/environment.xml` before switching.
 
 ## Prior art
 

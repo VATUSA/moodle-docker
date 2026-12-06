@@ -17,7 +17,7 @@ later. `README.md` is the user-facing reference
 | `docker/bin/moodle-cron` | Long-running cron loop |
 | `plugins/` | Third-party plugins, laid out like the Moodle web root |
 | `docker-compose.yml` | Local test stack only (hardcoded passwords, plain HTTP) |
-| `deploy/` | Production Compose stack for a VPS: `compose.yaml`, `.env.example`, `init-secrets.sh`, `Caddyfile.example`, `backup.sh` |
+| `deploy/` | Production Compose stack for a VPS: `compose.yaml`, `.env.example`, `init-secrets.sh`, `Caddyfile.example` (direct), `Caddyfile.cloudflare.example` (behind Cloudflare's proxy), `backup.sh` |
 
 ## Commands
 
@@ -54,6 +54,9 @@ redirects any request whose host doesn't match `wwwroot`, so test through Caddy.
 - `deploy/` assumes Caddy on the host is the only entry point: web binds to loopback,
   `MOODLE_SSLPROXY` and `MOODLE_TRUST_X_FORWARDED_FOR` are on. Don't publish web
   publicly or put Caddy in the compose file.
+- Behind Cloudflare, Caddy must trust only Cloudflare's ranges and set
+  `X-Forwarded-For` from `CF-Connecting-IP` (`Caddyfile.cloudflare.example`); keep
+  its range list in sync with https://www.cloudflare.com/ips/.
 - Secrets in `deploy/` are Docker secrets files read via `*_FILE`; the files must be
   world-readable (containers run as www-data/mysql), protected by the 0700 directory.
 - Plugins are added to `plugins/` at build time; after adding one, rebuild and run
@@ -61,12 +64,12 @@ redirects any request whose host doesn't match `wwwroot`, so test through Caddy.
 
 ## Moodle versions
 
-- Default is the latest stable release (`MOODLE_VERSION` build arg, a GitHub tag).
-  Moodle 5.3 LTS is due 2026-10-05.
+- Default is the latest stable release (`MOODLE_VERSION` build arg, a GitHub tag),
+  currently 5.3.x (LTS).
 - When changing versions, check requirements in that release's
   `public/admin/environment.xml` (PHP range, extensions, DB minimums) and adjust
   `PHP_VERSION`, the extension list, and the build-time extension check in the
-  Dockerfile's `base` stage. Moodle 5.2 needs PHP 8.3–8.4 and MySQL ≥ 8.4.
+  Dockerfile's `base` stage. Moodle 5.3 needs PHP ≥ 8.3 and MySQL ≥ 8.4.
 - docs.moodle.org blocks automated fetches (Cloudflare challenge); read the Moodle
   source (`environment.xml`, `config-dist.php`, `admin/cli/*`) or moodledev.io instead.
 - The Dockerfile still handles pre-5.1 layouts (no `public/`, committed `vendor/`),
