@@ -1,0 +1,186 @@
+<?php
+// This file is part of the customcert module for Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * This file contains the customcert element QR code's core interaction API.
+ *
+ * @package    customcertelement_qrcode
+ * @copyright  2019 Mark Nelson <mdjnelson@gmail.com>
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+declare(strict_types=1);
+
+namespace customcertelement_qrcode;
+
+use context;
+use dml_missing_record_exception;
+use mod_customcert\element as base_element;
+use mod_customcert\element\persistable_element_interface;
+use mod_customcert\element\renderable_element_interface;
+use mod_customcert\element\preparable_form_interface;
+use mod_customcert\element_helper;
+use mod_customcert\service\certificate_repository;
+use mod_customcert\service\element_renderer;
+use MoodleQuickForm;
+use moodle_url;
+use pdf;
+use stdClass;
+use TCPDF2DBarcode;
+use Throwable;
+
+defined('MOODLE_INTERNAL') || die();
+
+global $CFG;
+require_once($CFG->libdir . '/tcpdf/tcpdf_barcodes_2d.php');
+
+/**
+ * The customcert element QR code's core interaction API.
+ *
+ * @package    customcertelement_qrcode
+ * @copyright  2019 Mark Nelson <mdjnelson@gmail.com>
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class element extends base_element implements
+    persistable_element_interface,
+    preparable_form_interface,
+    renderable_element_interface
+{
+    #[\Override]
+    public function build_form(MoodleQuickForm $mform): void {
+        element_helper::render_form_element_width($mform);
+        element_helper::render_form_element_height($mform);
+        if (get_config('customcert', 'showposxy')) {
+            element_helper::render_form_element_position($mform);
+        }
+    }
+
+    /**
+     * @var string The barcode type.
+     */
+    public const string BARCODETYPE = 'QRCODE';
+
+    #[\Override]
+    public function normalise_data(stdClass $formdata): array {
+        return [
+            'width' => isset($formdata->width) ? (int)$formdata->width : 0,
+            'height' => isset($formdata->height) ? (int)$formdata->height : 0,
+        ];
+    }
+
+
+    #[\Override]
+    public function prepare_form(MoodleQuickForm $mform): void {
+        $payload = $this->get_payload();
+        if (isset($payload['width'])) {
+            // Use defaults so the values persist across set_data()/definition_after_data.
+            $mform->setDefault('width', (int)$payload['width']);
+        }
+        if (isset($payload['height'])) {
+            $mform->setDefault('height', (int)$payload['height']);
+        }
+    }
+
+
+    #[\Override]
+    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
+        if (empty($this->get_data())) {
+            return;
+        }
+
+        $payload = $this->get_payload();
+
+        if ($preview) {
+            $qrcodeurl = new moodle_url('/');
+            $qrcodeurl = $qrcodeurl->out(false);
+        } else {
+            $customcert = (new certificate_repository())->get_by_page_id_or_fail($this->get_pageid());
+            $issue = element_helper::get_issue_for_rendering((int)$customcert->id, (int)$user->id);
+            if (!$issue) {
+                throw new dml_missing_record_exception('customcert_issues');
+            }
+            $code = $issue->code;
+
+            $context = context::instance_by_id($customcert->contextid);
+
+            $urlparams = [
+                'code' => $code,
+                'qrcode' => 1,
+            ];
+
+            // We only add the 'contextid' to the link if the site setting for verifying all certificates is off,
+            // or if the individual certificate doesn't allow verification. However, if the user has the
+            // mod/customcert:verifyallcertificates then they can verify anything regardless.
+            $verifyallcertificatessitesetting = get_config('customcert', 'verifyallcertificates');
+            $verifycertificateactivitysettings = $customcert->verifyany;
+            $canverifyallcertificates = has_capability('mod/customcert:verifyallcertificates', $context);
+            if (
+                (!$verifyallcertificatessitesetting || !$verifycertificateactivitysettings)
+                    && !$canverifyallcertificates
+            ) {
+                $urlparams['contextid'] = $customcert->contextid;
+            }
+
+            $qrcodeurl = new moodle_url('/mod/customcert/verify_certificate.php', $urlparams);
+            $qrcodeurl = $qrcodeurl->out(false);
+        }
+
+        try {
+            $barcode = new TCPDF2DBarcode($qrcodeurl, self::BARCODETYPE);
+            $image = $barcode->getBarcodePngData((int)$payload['width'], (int)$payload['height']);
+
+            $location = make_request_directory() . '/target';
+            file_put_contents($location, $image);
+
+            $pdf->Image($location, $this->get_posx(), $this->get_posy(), (int)$payload['width'], (int)$payload['height']);
+        } catch (Throwable $e) {
+            if (!defined('PHPUNIT_TEST') && !defined('BEHAT_SITE_RUNNING')) {
+                debugging('QR code render failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
+            }
+
+            return;
+        }
+    }
+
+    #[\Override]
+    public function render_html(?element_renderer $renderer = null): string {
+        if (empty($this->get_data())) {
+            return '';
+        }
+
+        $payload = $this->get_payload();
+
+        $qrcodeurl = new moodle_url('/');
+        $qrcodeurl = $qrcodeurl->out(false);
+
+        try {
+            $barcode = new TCPDF2DBarcode($qrcodeurl, self::BARCODETYPE);
+            $content = $barcode->getBarcodeHTML(((int)$payload['width']) / 10, ((int)$payload['height']) / 10);
+
+            if ($renderer) {
+                return (string) $renderer->render_content($this, $content);
+            }
+
+            return $content;
+        } catch (\Throwable $e) {
+            if (!defined('PHPUNIT_TEST') && !defined('BEHAT_SITE_RUNNING')) {
+                debugging('QR code render failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
+            }
+
+            return '';
+        }
+    }
+}
