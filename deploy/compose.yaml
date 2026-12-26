@@ -21,6 +21,9 @@ x-moodle: &moodle
     context: ..
     args:
       MOODLE_VERSION: ${MOODLE_VERSION}
+      # Must be in the PHP range MOODLE_VERSION supports; defaults match the Dockerfile.
+      PHP_VERSION: ${PHP_VERSION:-8.4}
+      DEBIAN_RELEASE: ${DEBIAN_RELEASE:-trixie}
   logging: *logging
   environment: &moodle-env
     MOODLE_WWWROOT: https://${MOODLE_DOMAIN:?set MOODLE_DOMAIN in .env}

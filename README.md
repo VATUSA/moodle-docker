@@ -74,6 +74,10 @@ also be passed as `MOODLE_*_FILE`, a path to a file that holds the value.
 | `PHP_VERSION` | `8.4` | Must be in the range the chosen Moodle release supports |
 | `DEBIAN_RELEASE` | `trixie` | |
 
+`deploy/compose.yaml` passes `MOODLE_VERSION`, `PHP_VERSION` and `DEBIAN_RELEASE`
+from `deploy/.env` to the build, so an older release (for example 4.5 on PHP 8.3,
+as a step in a multi-release upgrade) builds without editing the Dockerfile.
+
 ## Requirements this image meets
 
 These come from `public/admin/environment.xml` in Moodle 5.3.2:
@@ -224,7 +228,7 @@ the droplet and pruned; 50 GB or more is more comfortable.
 
 ```sh
 ./backup.sh
-$EDITOR .env                            # bump MOODLE_VERSION
+$EDITOR .env                            # bump MOODLE_VERSION (and PHP_VERSION if needed)
 docker compose up -d --build
 ```
 
