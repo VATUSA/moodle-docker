@@ -22,24 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace mod_customcert;
-
-use coding_exception;
-use InvalidArgumentException;
-use mod_customcert\element\layout_element_interface;
-use mod_customcert\element\form_element_interface;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element\raw_data_element_interface;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\stylable_element_interface;
-use mod_customcert\service\element_factory;
-use mod_customcert\service\element_layout;
-use mod_customcert\service\element_repository;
-use mod_customcert\service\persistence_helper;
-use MoodleQuickForm;
-use stdClass;
 
 /**
  * Class element
@@ -50,352 +33,229 @@ use stdClass;
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-abstract class element implements
-    form_element_interface,
-    layout_element_interface,
-    raw_data_element_interface,
-    stylable_element_interface {
-    /*
-     * Note: this base class intentionally does NOT implement renderable_element_interface.
-     * Native v2 elements implement that interface themselves with the strict typed
-     * render()/render_html() contract. Genuine Moodle 4.5-era third-party elements
-     * declare untyped historical render() signatures; keeping the strict abstract
-     * methods on this base would make those subclasses unloadable (PHP fatal).
-     * The factory wraps non-renderable legacy instances with legacy_element_adapter.
-     */
+abstract class element {
     /**
      * @var string The left alignment constant.
      */
-    public const string ALIGN_LEFT = 'L';
+    const ALIGN_LEFT = 'L';
 
     /**
      * @var string The centered alignment constant.
      */
-    public const string ALIGN_CENTER = 'C';
+    const ALIGN_CENTER = 'C';
 
     /**
      * @var string The right alignment constant.
      */
-    public const string ALIGN_RIGHT = 'R';
+    const ALIGN_RIGHT = 'R';
 
     /**
-     * @var int The id.
-     */
-    protected int $id;
-
-    /**
-     * @var int The page id.
-     */
-    protected int $pageid;
-
-    /**
-     * @var string The name.
-     */
-    protected string $name;
-
-    /**
-     * @var mixed The data.
-     */
-    protected mixed $data;
-
-    /**
-     * @var int The position x.
-     */
-    protected ?int $posx;
-
-    /**
-     * @var int The position y.
-     */
-    protected ?int $posy;
-
-    /**
-     * @var int The refpoint.
-     */
-    protected ?int $refpoint;
-
-    /**
-     * @var string The alignment.
-     */
-    protected string $alignment;
-
-    /**
-     * @var bool $showposxy Show position XY form elements?
-     */
-    protected bool $showposxy;
-
-    /**
-     * @var edit_element_form Element edit form instance.
-     */
-    private ?edit_element_form $editelementform = null;
-
-    /**
-     * @var int Count of definition_after_data() deprecation notices emitted so far. Lets
-     *     legacy_element_adapter detect, via the change in this count, whether a legacy
-     *     override's call to parent::definition_after_data() already emitted the notice.
-     */
-    private int $definitionafterdatawarnings = 0;
-
-    /**
-     * Clone of the raw element DB record for legacy property access.
-     *
-     * Historical (Moodle 4.5-era) elements often read `$this->element->...` directly.
-     *
-     * @var stdClass
-     * @deprecated since Moodle 5.2 - Use the typed getters instead.
+     * @var \stdClass $element The data for the element we are adding - do not use, kept for legacy reasons.
      */
     protected $element;
 
     /**
-     * Legacy font name property.
-     *
-     * @var string|null
-     * @deprecated since Moodle 5.2 - Use get_font() instead. Backed by JSON data.
+     * @var int The id.
+     */
+    protected $id;
+
+    /**
+     * @var int The page id.
+     */
+    protected $pageid;
+
+    /**
+     * @var string The name.
+     */
+    protected $name;
+
+    /**
+     * @var mixed The data.
+     */
+    protected $data;
+
+    /**
+     * @var string The font name.
      */
     protected $font;
 
     /**
-     * Legacy font size property.
-     *
-     * @var int|string|null
-     * @deprecated since Moodle 5.2 - Use get_fontsize() instead. Backed by JSON data.
+     * @var int The font size.
      */
     protected $fontsize;
 
     /**
-     * Legacy colour property.
-     *
-     * @var string|null
-     * @deprecated since Moodle 5.2 - Use get_colour() instead. Backed by JSON data.
+     * @var string The font colour.
      */
     protected $colour;
 
     /**
-     * Legacy width property.
-     *
-     * @var int|string|null
-     * @deprecated since Moodle 5.2 - Use get_width() instead. Backed by JSON data.
+     * @var int The position x.
+     */
+    protected $posx;
+
+    /**
+     * @var int The position y.
+     */
+    protected $posy;
+
+    /**
+     * @var int The width.
      */
     protected $width;
 
+    /**
+     * @var int The refpoint.
+     */
+    protected $refpoint;
+
+    /**
+     * @var string The alignment.
+     */
+    protected $alignment;
+
+    /**
+     * @var bool $showposxy Show position XY form elements?
+     */
+    protected $showposxy;
+
+    /**
+     * @var edit_element_form Element edit form instance.
+     */
+    private $editelementform;
 
     /**
      * Constructor.
      *
-     * @param stdClass $element the element data
+     * @param \stdClass $element the element data
      */
-    public function __construct(stdClass $element) {
+    public function __construct($element) {
         $showposxy = get_config('customcert', 'showposxy');
 
-        // DB rows and fixtures may supply numeric fields as strings; empty values stay null.
-        $optional = static function ($value, callable $cast) {
-            return (isset($value) && $value !== '') ? $cast($value) : null;
-        };
+        // Keeping this for legacy reasons so we do not break third-party elements.
+        $this->element = clone($element);
 
-        $this->id = isset($element->id) ? (int) $element->id : 0;
-        $this->pageid = isset($element->pageid) ? (int) $element->pageid : 0;
-        $this->name = isset($element->name) ? (string) $element->name : '';
-
-        $this->data = $element->data ?? null;
-        $this->posx = $optional($element->posx ?? null, 'intval');
-        $this->posy = $optional($element->posy ?? null, 'intval');
-        $this->refpoint = $optional($element->refpoint ?? null, 'intval');
-
-        $this->showposxy = (bool) ($showposxy ?? false);
+        $this->id = $element->id;
+        $this->pageid = $element->pageid;
+        $this->name = $element->name;
+        $this->data = $element->data;
+        $this->font = $element->font;
+        $this->fontsize = $element->fontsize;
+        $this->colour = $element->colour;
+        $this->posx = $element->posx;
+        $this->posy = $element->posy;
+        $this->width = $element->width;
+        $this->refpoint = $element->refpoint;
+        $this->showposxy = isset($showposxy) && $showposxy;
         $this->set_alignment($element->alignment ?? self::ALIGN_LEFT);
-
-        // One compatibility path for historical protected state (4.5-era plugins).
-        $this->initialise_legacy_state($element);
     }
 
-    #[\Override]
-    public function get_id(): int {
+    /**
+     * Returns the id.
+     *
+     * @return int
+     */
+    public function get_id() {
         return $this->id;
     }
 
-    #[\Override]
-    public function get_pageid(): int {
+    /**
+     * Returns the page id.
+     *
+     * @return int
+     */
+    public function get_pageid() {
         return $this->pageid;
     }
 
-    #[\Override]
-    public function get_name(): string {
+    /**
+     * Returns the name.
+     *
+     * @return int
+     */
+    public function get_name() {
         return $this->name;
     }
 
     /**
      * Returns the data.
      *
-     * Legacy scalar-compatibility elements receive the unwrapped scalar when the stored
-     * data is a generic migration wrapper; current elements always receive the raw JSON.
-     *
      * @return mixed
      */
-    #[\Override]
-    public function get_data(): mixed {
-        if (
-            is_string($this->data)
-            && $this->should_unwrap_generic_migration_wrapper()
-            && self::is_generic_migration_wrapper($this->data)
-        ) {
-            $decoded = json_decode($this->data, true);
-            return $decoded['value'];
-        }
+    public function get_data() {
         return $this->data;
     }
 
     /**
-     * Return the unmodified element data intended for persistence.
+     * Returns the font name.
      *
-     * Unlike {@see get_data()}, this never unwraps a generic migration wrapper, so migrated
-     * fields (font, fontsize, colour, width, height, alphachannel) that the legacy scalar view
-     * hides are preserved. For the persistence layer (e.g. element_repository) only; rendering
-     * and form code should use get_data().
-     *
-     * @return mixed
+     * @return string
      */
-    #[\Override]
-    public function get_raw_data(): mixed {
-        return $this->data;
+    public function get_font() {
+        return $this->font;
     }
 
     /**
-     * Whether this instance needs the historical scalar compatibility view.
+     * Returns the font size.
      *
-     * @return bool
+     * @return int
      */
-    private function should_unwrap_generic_migration_wrapper(): bool {
-        return !($this instanceof persistable_element_interface)
-            && !($this instanceof renderable_element_interface);
+    public function get_fontsize() {
+        return $this->fontsize;
     }
 
     /**
-     * The set of JSON keys that the upgrade migration adds as visual/layout metadata.
-     * A JSON object is only considered a generic migration wrapper if all its keys
-     * are either 'value' or one of these migration-only keys.
+     * Returns the font colour.
      *
-     * @var string[]
+     * @return string
      */
-    private const MIGRATION_VISUAL_KEYS = ['width', 'height', 'font', 'fontsize', 'colour', 'alphachannel'];
-
-    /**
-     * Return true if the given JSON string is a generic migration scalar wrapper.
-     *
-     * That is a JSON object with a 'value' key and no keys other than 'value' and
-     * MIGRATION_VISUAL_KEYS. get_data() uses it to give legacy third-party elements the
-     * original scalar value.
-     *
-     * @param string $data The raw JSON string from the data column.
-     * @return bool
-     */
-    public static function is_generic_migration_wrapper(string $data): bool {
-        $decoded = json_decode($data, true);
-        if (!is_array($decoded) || !array_key_exists('value', $decoded)) {
-            return false;
-        }
-        $value = $decoded['value'];
-        if (
-            $value !== null
-            && !is_scalar($value)
-            && !(is_array($value) && array_is_list($value))
-        ) {
-            return false;
-        }
-        $allowed = array_merge(['value'], self::MIGRATION_VISUAL_KEYS);
-        foreach (array_keys($decoded) as $key) {
-            if (!in_array($key, $allowed, true)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    #[\Override]
-    public function get_font(): ?string {
-        return $this->get_string_from_data_key('font');
-    }
-
-    #[\Override]
-    public function get_fontsize(): ?int {
-        return $this->get_int_from_data_key('fontsize');
-    }
-
-    #[\Override]
-    public function get_colour(): ?string {
-        return $this->get_string_from_data_key('colour');
+    public function get_colour() {
+        return $this->colour;
     }
 
     /**
-     * Return the decoded JSON array, or [] for invalid or non-array JSON.
+     * Returns the position x.
      *
-     * @return array<string,mixed>
+     * @return int
      */
-    public function get_payload(): array {
-        $raw = $this->data;
-        if (is_string($raw)) {
-            $decoded = json_decode($raw, true);
-            if (is_array($decoded)) {
-                return $decoded;
-            }
-        }
-        return [];
+    public function get_posx() {
+        return $this->posx;
     }
 
     /**
-     * Return a scalar value for simple elements.
+     * Returns the position y.
      *
-     * For JSON payloads containing {"value": <scalar>}, this returns that scalar cast to string.
-     * For structured payloads without a single 'value', returns null.
-     *
-     * @return string|null The scalar value or null if not applicable.
+     * @return int
      */
-    public function get_value(): ?string {
-        $raw = $this->data;
-        if (is_string($raw)) {
-            $decoded = json_decode($raw, true);
-            if (is_array($decoded) && array_key_exists('value', $decoded)) {
-                return is_scalar($decoded['value']) ? (string)$decoded['value'] : null;
-            }
-        }
-        return null;
-    }
-
-    #[\Override]
-    public function get_posx(): ?int {
-        return $this->posx ?? null;
-    }
-
-    #[\Override]
-    public function get_posy(): ?int {
-        return $this->posy ?? null;
+    public function get_posy() {
+        return $this->posy;
     }
 
     /**
      * Returns the width.
      *
-     * @return int|null
+     * @return int
      */
-    #[\Override]
-    public function get_width(): ?int {
-        return $this->get_int_from_data_key('width');
+    public function get_width() {
+        return $this->width;
     }
 
-    #[\Override]
-    public function get_refpoint(): ?int {
-        return $this->refpoint ?? null;
+    /**
+     * Returns the refpoint.
+     *
+     * @return int
+     */
+    public function get_refpoint() {
+        return $this->refpoint;
     }
 
-    #[\Override]
-    public function get_alignment(): ?string {
+    /**
+     * Returns the alignment.
+     *
+     * @return string The current alignment value.
+     */
+    public function get_alignment() {
         return $this->alignment ?? self::ALIGN_LEFT;
-    }
-
-    #[\Override]
-    public function get_type(): string {
-        $classname = get_class($this);
-        $parts = explode('\\', $classname);
-        $pluginname = reset($parts);
-
-        return str_replace('customcertelement_', '', $pluginname);
     }
 
     /**
@@ -403,162 +263,25 @@ abstract class element implements
      *
      * @param string $alignment The new alignment.
      *
-     * @throws InvalidArgumentException if the provided new alignment is not valid.
+     * @throws \InvalidArgumentException if the provided new alignment is not valid.
      */
-    protected function set_alignment(string $alignment): void {
+    protected function set_alignment(string $alignment) {
         $validvalues = [self::ALIGN_LEFT, self::ALIGN_CENTER, self::ALIGN_RIGHT];
         if (!in_array($alignment, $validvalues)) {
-            throw new InvalidArgumentException("'$alignment' is not a valid alignment value. It has to be one of " .
+            throw new \InvalidArgumentException("'$alignment' is not a valid alignment value. It has to be one of " .
                 implode(', ', $validvalues));
         }
         $this->alignment = $alignment;
     }
 
     /**
-     * Helper to extract an integer value from the JSON-encoded data by key.
-     * Returns null when the key is missing or empty; preserves 0 as meaningful.
+     * This function renders the form elements when adding a customcert element.
+     * Can be overridden if more functionality is needed.
      *
-     * @param string $key
-     * @return int|null
-     */
-    private function get_int_from_data_key(string $key): ?int {
-        $payload = $this->get_payload();
-        if (array_key_exists($key, $payload)) {
-            $value = $payload[$key];
-            return ($value === '' || $value === null) ? null : (int)$value;
-        }
-        return null;
-    }
-
-    /**
-     * Helper to extract a string value from the JSON-encoded data by key.
-     * Returns null when the key is missing or empty.
-     *
-     * @param string $key
-     * @return string|null
-     */
-    private function get_string_from_data_key(string $key): ?string {
-        $payload = $this->get_payload();
-        if (array_key_exists($key, $payload)) {
-            $value = $payload[$key];
-            return ($value === '' || $value === null) ? null : (string)$value;
-        }
-        return null;
-    }
-
-    /**
-     * This defines if an element plugin can be added to a certificate.
-     * Can be overridden if an element plugin wants to take over the control.
-     *
-     * @return bool returns true if the element can be added, false otherwise
-     */
-    public static function can_add(): bool {
-        return true;
-    }
-
-
-    #[\Override]
-    public function set_edit_element_form(edit_element_form $editelementform): void {
-        $this->editelementform = $editelementform;
-    }
-
-    /**
-     * Get edit form instance for the custom cert element.
-     *
-     * @return edit_element_form
-     */
-    public function get_edit_element_form(): edit_element_form {
-        if (empty($this->editelementform)) {
-            throw new coding_exception('Edit element form instance is not set.');
-        }
-
-        return $this->editelementform;
-    }
-
-    /**
-     * This defines if an element plugin need to add the "Save and continue" button.
-     * Can be overridden if an element plugin wants to take over the control.
-     *
-     * @return bool returns true if the element need to add the "Save and continue" button, false otherwise
-     */
-    #[\Override]
-    public function has_save_and_continue(): bool {
-        return false;
-    }
-
-    /**
-     * Initialise historical protected state used by Moodle 4.5-era element plugins.
-     *
-     * Translates the current record (and JSON data column when style fields have migrated)
-     * into the legacy `$element` record view plus `$font`/`$fontsize`/`$colour`/`$width`.
-     *
-     * @param stdClass $element Raw element record
-     * @return void
-     */
-    protected function initialise_legacy_state(stdClass $element): void {
-        // Keeping this for legacy reasons so we do not break third-party elements.
-        $this->element = clone($element);
-
-        // Mirror the get_data() migration-wrapper unwrapping onto the legacy record view, so
-        // legacy third-party code that reads $this->element->data directly sees the same
-        // historical scalar as get_data() rather than the migrated JSON wrapper.
-        if (isset($this->element->data) && is_string($this->element->data)) {
-            $this->element->data = $this->get_data();
-        }
-
-        // Prefer explicit record fields (genuine 4.5 DB shape), else JSON-backed getters.
-        $this->font = isset($element->font) && $element->font !== ''
-            ? (string) $element->font
-            : $this->get_font();
-        $this->fontsize = isset($element->fontsize) && $element->fontsize !== ''
-            ? $element->fontsize
-            : $this->get_fontsize();
-        $this->colour = isset($element->colour) && $element->colour !== ''
-            ? (string) $element->colour
-            : $this->get_colour();
-        $this->width = isset($element->width) && $element->width !== ''
-            ? $element->width
-            : $this->get_width();
-
-        // Mirror resolved values onto the legacy record view when missing.
-        if (!isset($this->element->font)) {
-            $this->element->font = $this->font;
-        }
-        if (!isset($this->element->fontsize)) {
-            $this->element->fontsize = $this->fontsize;
-        }
-        if (!isset($this->element->colour)) {
-            $this->element->colour = $this->colour;
-        }
-        if (!isset($this->element->width)) {
-            $this->element->width = $this->width;
-        }
-    }
-
-    /**
-     * Add fields to the edit form (v2 form_element_interface entry point).
-     *
-     * Bridges to the historical render_form_elements() hook for legacy plugins.
-     *
-     * @param MoodleQuickForm $mform the edit_form instance.
-     */
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
-        $this->render_form_elements($mform);
-    }
-
-    /**
-     * Renders common form elements (font, colour, position, width, refpoint, alignment).
-     *
-     * @deprecated since Moodle 5.2
-     * @param MoodleQuickForm $mform the edit_form instance.
+     * @param \MoodleQuickForm $mform the edit_form instance.
      */
     public function render_form_elements($mform) {
-        debugging(
-            'render_form_elements() is deprecated since Moodle 5.2. '
-            . 'Use element_helper::render_common_form_elements() instead.',
-            DEBUG_DEVELOPER
-        );
+        // Render the common elements.
         element_helper::render_form_element_font($mform);
         element_helper::render_form_element_colour($mform);
         if ($this->showposxy) {
@@ -573,24 +296,19 @@ abstract class element implements
      * Sets the data on the form when editing an element.
      * Can be overridden if more functionality is needed.
      *
-     * @param MoodleQuickForm $mform the edit_form instance
-     * @deprecated since Moodle 5.2
+     * @param edit_element_form $mform the edit_form instance
      */
     public function definition_after_data($mform) {
-        $this->definitionafterdatawarnings++;
-        debugging(
-            'definition_after_data() is deprecated since Moodle 5.2. '
-            . 'Implement mod_customcert\\element\\preparable_form_interface::prepare_form() instead.',
-            DEBUG_DEVELOPER
-        );
+        // Loop through the properties of the element and set the values
+        // of the corresponding form element, if it exists.
         $properties = [
             'name' => $this->name,
-            'font' => $this->get_font(),
-            'fontsize' => $this->get_fontsize(),
-            'colour' => $this->get_colour(),
+            'font' => $this->font,
+            'fontsize' => $this->fontsize,
+            'colour' => $this->colour,
             'posx' => $this->posx,
             'posy' => $this->posy,
-            'width' => $this->get_width(),
+            'width' => $this->width,
             'refpoint' => $this->refpoint,
             'alignment' => $this->get_alignment(),
         ];
@@ -603,135 +321,202 @@ abstract class element implements
     }
 
     /**
-     * Count of definition_after_data() deprecation notices emitted so far on this instance.
-     *
-     * @return int
-     */
-    public function get_definition_after_data_warning_count(): int {
-        return $this->definitionafterdatawarnings;
-    }
-
-    /**
      * Performs validation on the element values.
      * Can be overridden if more functionality is needed.
      *
-     * @param array $data the form data
-     * @param array $files the form files
-     * @return array any errors from validation
-     * @deprecated since Moodle 5.2
+     * @param array $data the submitted data
+     * @param array $files the submitted files
+     * @return array the validation errors
      */
     public function validate_form_elements($data, $files) {
+        // Array to return the errors.
         $errors = [];
+
+        // Common validation methods.
         $errors += element_helper::validate_form_element_colour($data);
         if ($this->showposxy) {
             $errors += element_helper::validate_form_element_position($data);
         }
         $errors += element_helper::validate_form_element_width($data);
+
         return $errors;
-    }
-
-    /**
-     * This will handle saving data that has been entered into the form.
-     * Can be overridden if more functionality is needed.
-     *
-     * @param stdClass $data the form data
-     * @return string the unique data to store
-     * @deprecated since Moodle 5.2
-     */
-    public function save_unique_data($data) {
-        return '';
-    }
-
-    /**
-     * Handles any extra processing needed when an element is restored from a backup.
-     * Can be overridden if more functionality is needed.
-     *
-     * @deprecated since Moodle 5.2 — implement restorable_element_interface::after_restore_from_backup() instead.
-     * @param mixed $restore the restore task
-     */
-    public function after_restore($restore) {
     }
 
     /**
      * Handles saving the form elements created by this element.
      * Can be overridden if more functionality is needed.
      *
-     * @param stdClass $data the form data
-     * @return int|bool true if updated was a success, id of the new element otherwise.
-     * @deprecated since Moodle 5.2
+     * @param \stdClass $data the form data
+     * @return bool true of success, false otherwise.
      */
     public function save_form_elements($data) {
-        debugging(
-            'save_form_elements() is deprecated since Moodle 5.2. '
-            . 'Implement mod_customcert\\element\\persistable_element_interface::normalise_data() and '
-            . 'use element_repository for persistence.',
-            DEBUG_DEVELOPER
-        );
+        global $DB;
 
-        $repository = new element_repository(element_factory::build_with_defaults());
-        $isupdate = !empty($this->id);
-
-        // Keep the existing element identity authoritative on update.
-        if (!$isupdate) {
-            $this->pageid = (int) $data->pageid;
-        }
-
-        $this->name = (string) $data->name;
-        // Preserve the raw-compatible persistence representation.
-        $this->data = persistence_helper::to_json_data($this, $data);
-
+        // Get the data from the form.
+        $element = new \stdClass();
+        $element->name = $data->name;
+        $element->data = $this->save_unique_data($data);
+        $element->font = $data->font ?? null;
+        $element->fontsize = $data->fontsize ?? null;
+        $element->colour = $data->colour ?? null;
         if ($this->showposxy) {
-            $this->posx = isset($data->posx) && $data->posx !== '' ? (int) $data->posx : null;
-            $this->posy = isset($data->posy) && $data->posy !== '' ? (int) $data->posy : null;
+            $element->posx = $data->posx ?? null;
+            $element->posy = $data->posy ?? null;
         }
-        // Match the 5.2 defaults for omitted layout fields.
-        $this->refpoint = isset($data->refpoint) && $data->refpoint !== '' ? (int) $data->refpoint : null;
-        $this->alignment = isset($data->alignment) && $data->alignment !== '' ? (string) $data->alignment : self::ALIGN_LEFT;
+        $element->width = $data->width ?? null;
+        $element->refpoint = $data->refpoint ?? null;
+        $element->alignment = $data->alignment ?? self::ALIGN_LEFT;
+        $element->timemodified = time();
 
-        $layout = new element_layout($this->posx, $this->posy, $this->refpoint, $this->alignment);
+        // Check if we are updating, or inserting a new element.
+        if (!empty($this->id)) {
+            // Must be updating a record in the database.
+            $element->id = $this->id;
+            $return = $DB->update_record('customcert_elements', $element);
 
-        if ($isupdate) {
-            $repository->save($this, $layout);
-            return true;
+            \mod_customcert\event\element_updated::create_from_element($this)->trigger();
+
+            return $return;
+        } else {
+            // Must be adding a new one.
+            $element->element = $data->element;
+            $element->pageid = $data->pageid;
+            $element->sequence = \mod_customcert\element_helper::get_element_sequence($element->pageid);
+            $element->timecreated = time();
+            $element->id = $DB->insert_record('customcert_elements', $element, true);
+            $this->id = $element->id;
+
+            \mod_customcert\event\element_created::create_from_element($this)->trigger();
+
+            return $element->id;
         }
+    }
 
-        $newid = $repository->create($this, $layout);
-        $this->id = $newid;
-
-        return $newid;
+    /**
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
+     * Can be overridden if more functionality is needed.
+     *
+     * @param \stdClass $data the form data
+     * @return string the unique data to save
+     */
+    public function save_unique_data($data) {
+        return '';
     }
 
     /**
      * This handles copying data from another element of the same type.
      * Can be overridden if more functionality is needed.
      *
-     * @deprecated since Moodle 5.2 — implement mod_customcert\element\copyable_element_interface::copy_from() instead.
-     * @param mixed $data legacy form/element data
+     * @param \stdClass $data the form data
      * @return bool returns true if the data was copied successfully, false otherwise
      */
     public function copy_element($data) {
-        debugging(
-            'element::copy_element() is deprecated since Moodle 5.2. '
-            . 'Implement mod_customcert\\element\\copyable_element_interface::copy_from() instead.',
-            DEBUG_DEVELOPER
-        );
         return true;
     }
+
+    /**
+     * This defines if an element plugin can be added to a certificate.
+     * Can be overridden if an element plugin wants to take over the control.
+     *
+     * @return bool returns true if the element can be added, false otherwise
+     */
+    public static function can_add() {
+        return true;
+    }
+
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * Must be overridden.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    abstract public function render($pdf, $preview, $user);
+
+    /**
+     * Render the element in html.
+     *
+     * Must be overridden.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     *
+     * @return string the html
+     */
+    abstract public function render_html();
 
     /**
      * Handles deleting any data this element may have introduced.
      * Can be overridden if more functionality is needed.
      *
-     * @deprecated since Moodle 5.2
      * @return bool success return true if deletion success, false otherwise
      */
     public function delete() {
-        debugging(
-            'element::delete() is deprecated since Moodle 5.2. Use element_repository::delete() instead.',
-            DEBUG_DEVELOPER
-        );
+        global $DB;
 
-        $repository = new element_repository(element_factory::build_with_defaults());
-        return $repository->delete($this);
+        $return = $DB->delete_records('customcert_elements', ['id' => $this->id]);
+
+        \mod_customcert\event\element_deleted::create_from_element($this)->trigger();
+
+        return $return;
+    }
+
+    /**
+     * This function is responsible for handling the restoration process of the element.
+     *
+     * For example, the function may save data that is related to another course module, this
+     * data will need to be updated if we are restoring the course as the course module id will
+     * be different in the new course.
+     *
+     * @param \restore_customcert_activity_task $restore
+     */
+    public function after_restore($restore) {
+    }
+
+    /**
+     * Magic getter for read only access.
+     *
+     * @param string $name
+     */
+    public function __get($name) {
+        debugging('Please call the appropriate get_* function instead of relying on magic getters', DEBUG_DEVELOPER);
+        if (property_exists($this->element, $name)) {
+            return $this->element->$name;
+        }
+    }
+
+    /**
+     * Set edit form instance for the custom cert element.
+     *
+     * @param \mod_customcert\edit_element_form $editelementform
+     */
+    public function set_edit_element_form(edit_element_form $editelementform) {
+        $this->editelementform = $editelementform;
+    }
+
+    /**
+     * Get edit form instance for the custom cert element.
+     *
+     * @return \mod_customcert\edit_element_form
+     */
+    public function get_edit_element_form() {
+        if (empty($this->editelementform)) {
+            throw new \coding_exception('Edit element form instance is not set.');
+        }
+
+        return $this->editelementform;
+    }
+
+    /**
+     * This defines if an element plugin need to add the "Save and continue" button.
+     * Can be overridden if an element plugin wants to take over the control.
+     *
+     * @return bool returns true if the element need to add the "Save and continue" button, false otherwise
+     */
+    public function has_save_and_continue(): bool {
+        return false;
     }
 }

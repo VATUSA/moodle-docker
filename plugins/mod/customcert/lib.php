@@ -15,31 +15,12 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Moodle callback bridge for the customcert module.
- *
- * This file exists solely to satisfy Moodle's global-function discovery mechanism.
- * It contains no implementation logic — every function delegates immediately to a
- * typed, namespaced callback class under classes/callback/.
- *
- * Callback classes:
- *   - mod_customcert\callback\instance_callbacks   — add/update/delete instance lifecycle
- *   - mod_customcert\callback\course_callbacks     — course reset and user activity reports
- *   - mod_customcert\callback\file_callbacks       — file serving (pluginfile)
- *   - mod_customcert\callback\navigation_callbacks — settings navigation and profile nodes
- *   - mod_customcert\callback\ajax_callbacks       — fragment and inplace-editable callbacks
- *   - mod_customcert\callback\feature_callbacks    — feature flags, language, cron, misc
+ * Customcert module core interaction API
  *
  * @package    mod_customcert
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-
-use mod_customcert\callback\ajax_callbacks;
-use mod_customcert\callback\course_callbacks;
-use mod_customcert\callback\feature_callbacks;
-use mod_customcert\callback\file_callbacks;
-use mod_customcert\callback\instance_callbacks;
-use mod_customcert\callback\navigation_callbacks;
 
 /**
  * Add customcert instance.
@@ -49,7 +30,23 @@ use mod_customcert\callback\navigation_callbacks;
  * @return int new customcert instance id
  */
 function customcert_add_instance($data, $mform) {
-    return instance_callbacks::add_instance($data, $mform);
+    global $DB;
+
+    // Create a template for this customcert to use.
+    $context = context_module::instance($data->coursemodule);
+    $template = \mod_customcert\template::create($data->name, $context->id);
+
+    // Add the data to the DB.
+    $data->templateid = $template->get_id();
+    $data->protection = \mod_customcert\certificate::set_protection($data);
+    $data->timecreated = time();
+    $data->timemodified = $data->timecreated;
+    $data->id = $DB->insert_record('customcert', $data);
+
+    // Add a page to this customcert.
+    $template->add_page(false);
+
+    return $data->id;
 }
 
 /**
@@ -60,7 +57,13 @@ function customcert_add_instance($data, $mform) {
  * @return bool true
  */
 function customcert_update_instance($data, $mform) {
-    return instance_callbacks::update_instance($data, $mform);
+    global $DB;
+
+    $data->protection = \mod_customcert\certificate::set_protection($data);
+    $data->timemodified = time();
+    $data->id = $data->instance;
+
+    return $DB->update_record('customcert', $data);
 }
 
 /**
@@ -72,7 +75,52 @@ function customcert_update_instance($data, $mform) {
  * @return bool true if successful
  */
 function customcert_delete_instance($id) {
-    return instance_callbacks::delete_instance((int)$id);
+    global $CFG, $DB;
+
+    // Ensure the customcert exists.
+    if (!$customcert = $DB->get_record('customcert', ['id' => $id])) {
+        return false;
+    }
+
+    // Get the course module as it is used when deleting files.
+    if (!$cm = get_coursemodule_from_instance('customcert', $id)) {
+        return false;
+    }
+
+    $context = context_module::instance($cm->id);
+
+    // Trigger issue_deleted events for each issue.
+    $issues = $DB->get_records('customcert_issues', ['customcertid' => $id]);
+    foreach ($issues as $issue) {
+        $event = \mod_customcert\event\issue_deleted::create([
+            'objectid' => $issue->id,
+            'context' => $context,
+            'relateduserid' => $issue->userid,
+        ]);
+        $event->trigger();
+    }
+
+    // Delete the customcert issues.
+    if (!$DB->delete_records('customcert_issues', ['customcertid' => $id])) {
+        return false;
+    }
+
+    // Now, delete the template associated with this certificate.
+    if ($template = $DB->get_record('customcert_templates', ['id' => $customcert->templateid])) {
+        $template = new \mod_customcert\template($template);
+        $template->delete();
+    }
+
+    // Delete the customcert instance.
+    if (!$DB->delete_records('customcert', ['id' => $id])) {
+        return false;
+    }
+
+    // Delete any files associated with the customcert.
+    $fs = get_file_storage();
+    $fs->delete_area_files($context->id);
+
+    return true;
 }
 
 /**
@@ -84,7 +132,21 @@ function customcert_delete_instance($id) {
  * @return array status array
  */
 function customcert_reset_userdata($data) {
-    return course_callbacks::reset_userdata($data);
+    global $DB;
+
+    $componentstr = get_string('modulenameplural', 'customcert');
+    $status = [];
+
+    if (!empty($data->reset_customcert)) {
+        $sql = "SELECT cert.id
+                  FROM {customcert} cert
+                 WHERE cert.course = :courseid";
+        $DB->delete_records_select('customcert_issues', "customcertid IN ($sql)", ['courseid' => $data->courseid]);
+        $status[] = ['component' => $componentstr, 'item' => get_string('deleteissuedcertificates', 'customcert'),
+            'error' => false];
+    }
+
+    return $status;
 }
 
 /**
@@ -94,7 +156,8 @@ function customcert_reset_userdata($data) {
  * @param mod_customcert_mod_form $mform form passed by reference
  */
 function customcert_reset_course_form_definition(&$mform) {
-    course_callbacks::reset_course_form_definition($mform);
+    $mform->addElement('header', 'customcertheader', get_string('modulenameplural', 'customcert'));
+    $mform->addElement('advcheckbox', 'reset_customcert', get_string('deleteissuedcertificates', 'customcert'));
 }
 
 /**
@@ -104,7 +167,7 @@ function customcert_reset_course_form_definition(&$mform) {
  * @return array
  */
 function customcert_reset_course_form_defaults($course) {
-    return course_callbacks::reset_course_form_defaults($course);
+    return ['reset_customcert' => 1];
 }
 
 /**
@@ -113,12 +176,22 @@ function customcert_reset_course_form_defaults($course) {
  *
  * @param stdClass $course
  * @param stdClass $user
- * @param stdClass|cm_info $mod
+ * @param stdClass $mod
  * @param stdClass $customcert
  * @return stdClass the user outline object
  */
 function customcert_user_outline($course, $user, $mod, $customcert) {
-    return course_callbacks::user_outline($course, $user, $mod, $customcert);
+    global $DB;
+
+    $result = new stdClass();
+    if ($issue = $DB->get_record('customcert_issues', ['customcertid' => $customcert->id, 'userid' => $user->id])) {
+        $result->info = get_string('receiveddate', 'customcert');
+        $result->time = $issue->timecreated;
+    } else {
+        $result->info = get_string('notissued', 'customcert');
+    }
+
+    return $result;
 }
 
 /**
@@ -127,12 +200,21 @@ function customcert_user_outline($course, $user, $mod, $customcert) {
  *
  * @param stdClass $course
  * @param stdClass $user
- * @param stdClass|cm_info $mod
+ * @param stdClass $mod
  * @param stdClass $customcert
  * @return string the user complete information
  */
 function customcert_user_complete($course, $user, $mod, $customcert) {
-    course_callbacks::user_complete($course, $user, $mod, $customcert);
+    global $DB, $OUTPUT;
+
+    if ($issue = $DB->get_record('customcert_issues', ['customcertid' => $customcert->id, 'userid' => $user->id])) {
+        echo $OUTPUT->box_start();
+        echo get_string('receiveddate', 'customcert') . ": ";
+        echo userdate($issue->timecreated);
+        echo $OUTPUT->box_end();
+    } else {
+        print_string('notissued', 'customcert');
+    }
 }
 
 /**
@@ -149,7 +231,67 @@ function customcert_user_complete($course, $user, $mod, $customcert) {
  * @return bool|null false if file not found, does not return anything if found - just send the file
  */
 function customcert_pluginfile($course, $cm, $context, $filearea, $args, $forcedownload) {
-    return file_callbacks::pluginfile($course, $cm, $context, $filearea, $args, $forcedownload);
+    global $CFG, $USER;
+
+    require_once($CFG->libdir . '/filelib.php');
+
+    // We are positioning the elements.
+    if ($filearea === 'image') {
+        switch ($context->contextlevel) {
+            case CONTEXT_MODULE:
+                require_login($course, false, $cm);
+                break;
+            case CONTEXT_COURSE:
+                require_login($course, false);
+                break;
+            case CONTEXT_SYSTEM:
+                if (!has_capability('mod/customcert:manage', $context)) {
+                    return false;
+                }
+                break;
+            default:
+                return false;
+        }
+
+        $relativepath = implode('/', $args);
+        $fullpath = '/' . $context->id . '/mod_customcert/image/' . $relativepath;
+
+        $fs = get_file_storage();
+        $file = $fs->get_file_by_hash(sha1($fullpath));
+        if (!$file || $file->is_directory()) {
+            return false;
+        }
+
+        send_stored_file($file, 0, 0, $forcedownload);
+    } else if ($filearea === \mod_customcert\certificate::SITE_DOWNLOAD_FILEAREA) {
+        // The generated site-wide "download all certificates" archive, only ever served to the
+        // user it was generated for.
+        if ($context->contextlevel != CONTEXT_SYSTEM) {
+            return false;
+        }
+
+        require_login();
+
+        if (!has_capability('mod/customcert:viewallcertificates', $context)) {
+            return false;
+        }
+
+        $itemid = (int) array_shift($args);
+        if ($itemid !== (int) $USER->id) {
+            return false;
+        }
+
+        $filename = array_pop($args);
+        $filepath = $args ? '/' . implode('/', $args) . '/' : '/';
+
+        $fs = get_file_storage();
+        $file = $fs->get_file($context->id, 'mod_customcert', $filearea, $itemid, $filepath, $filename);
+        if (!$file || $file->is_directory()) {
+            return false;
+        }
+
+        send_stored_file($file, 0, 0, true);
+    }
 }
 
 /**
@@ -167,7 +309,20 @@ function customcert_pluginfile($course, $cm, $context, $filearea, $args, $forced
  * @return mixed True if module supports feature, null if doesn't know
  */
 function customcert_supports($feature) {
-    return feature_callbacks::supports($feature);
+    switch ($feature) {
+        case FEATURE_GROUPINGS:
+        case FEATURE_MOD_INTRO:
+        case FEATURE_SHOW_DESCRIPTION:
+        case FEATURE_COMPLETION_TRACKS_VIEWS:
+        case FEATURE_COMPLETION_HAS_RULES:
+        case FEATURE_BACKUP_MOODLE2:
+        case FEATURE_GROUPS:
+            return true;
+        case FEATURE_MOD_PURPOSE:
+            return MOD_PURPOSE_OTHER;
+        default:
+            return null;
+    }
 }
 
 /**
@@ -175,11 +330,32 @@ function customcert_supports($feature) {
  * needed when printing this activity in a course listing, and populates the custom completion
  * rules so that core completion can evaluate them for this instance.
  *
+ * Without this, cm_info::get_custom_data() never contains 'completionemailed', and core
+ * completion silently skips the rule instead of evaluating it.
+ *
  * @param stdClass $coursemodule The coursemodule object (record).
  * @return cached_cm_info|false
  */
 function customcert_get_coursemodule_info($coursemodule) {
-    return feature_callbacks::get_coursemodule_info($coursemodule);
+    global $DB;
+
+    $customcert = $DB->get_record(
+        'customcert',
+        ['id' => $coursemodule->instance],
+        'id, name, completionemailed'
+    );
+    if (!$customcert) {
+        return false;
+    }
+
+    $info = new cached_cm_info();
+    $info->name = $customcert->name;
+
+    if ($coursemodule->completion == COMPLETION_TRACKING_AUTOMATIC) {
+        $info->customdata['customcompletionrules']['completionemailed'] = $customcert->completionemailed;
+    }
+
+    return $info;
 }
 
 /**
@@ -188,7 +364,7 @@ function customcert_get_coursemodule_info($coursemodule) {
  * @return array
  */
 function customcert_get_view_actions() {
-    return feature_callbacks::get_view_actions();
+    return ['view', 'view all', 'view report'];
 }
 
 /**
@@ -197,14 +373,14 @@ function customcert_get_view_actions() {
  * @return array
  */
 function customcert_get_post_actions() {
-    return feature_callbacks::get_post_actions();
+    return ['received'];
 }
 
 /**
  * Function to be run periodically according to the moodle cron.
  */
 function customcert_cron() {
-    return feature_callbacks::cron();
+    return true;
 }
 
 /**
@@ -214,7 +390,25 @@ function customcert_cron() {
  * @return string
  */
 function mod_customcert_output_fragment_editelement($args) {
-    return ajax_callbacks::output_fragment_editelement($args);
+    global $DB;
+
+    // Get the element.
+    $element = $DB->get_record('customcert_elements', ['id' => $args['elementid']], '*', MUST_EXIST);
+
+    // Verify the element belongs to the authorized context to prevent cross-course information disclosure.
+    $page = $DB->get_record('customcert_pages', ['id' => $element->pageid], '*', MUST_EXIST);
+    $template = $DB->get_record('customcert_templates', ['id' => $page->templateid], '*', MUST_EXIST);
+    if ((int)$args['context']->id !== (int)$template->contextid) {
+        throw new \moodle_exception('Invalid access');
+    }
+
+    // Only users who can manage this template may view the admin edit-element form.
+    (new \mod_customcert\template($template))->require_manage();
+
+    $pageurl = new moodle_url('/mod/customcert/rearrange.php', ['pid' => $element->pageid]);
+    $form = new \mod_customcert\edit_element_form($pageurl, ['element' => $element]);
+
+    return $form->render();
 }
 
 /**
@@ -227,7 +421,44 @@ function mod_customcert_output_fragment_editelement($args) {
  * @param navigation_node $customcertnode
  */
 function customcert_extend_settings_navigation(settings_navigation $settings, navigation_node $customcertnode) {
-    return navigation_callbacks::extend_settings_navigation($settings, $customcertnode);
+    global $DB, $PAGE;
+
+    $keys = $customcertnode->get_children_key_list();
+    $beforekey = null;
+    $i = array_search('modedit', $keys);
+    if ($i === false && array_key_exists(0, $keys)) {
+        $beforekey = $keys[0];
+    } else if (array_key_exists($i + 1, $keys)) {
+        $beforekey = $keys[$i + 1];
+    }
+
+    if (has_capability('mod/customcert:manage', $settings->get_page()->cm->context)) {
+        // Get the template id.
+        $templateid = $DB->get_field('customcert', 'templateid', ['id' => $settings->get_page()->cm->instance]);
+        $node = navigation_node::create(
+            get_string('editcustomcert', 'customcert'),
+            new moodle_url('/mod/customcert/edit.php', ['tid' => $templateid]),
+            navigation_node::TYPE_SETTING,
+            null,
+            'mod_customcert_edit',
+            new pix_icon('t/edit', '')
+        );
+        $customcertnode->add_node($node, $beforekey);
+    }
+
+    if (has_capability('mod/customcert:verifycertificate', $settings->get_page()->cm->context)) {
+        $node = navigation_node::create(
+            get_string('verifycertificate', 'customcert'),
+            new moodle_url('/mod/customcert/verify_certificate.php', ['contextid' => $settings->get_page()->cm->context->id]),
+            navigation_node::TYPE_SETTING,
+            null,
+            'mod_customcert_verify_certificate',
+            new pix_icon('t/check', '')
+        );
+        $customcertnode->add_node($node, $beforekey);
+    }
+
+    return $customcertnode->trim_if_empty();
 }
 
 /**
@@ -240,7 +471,30 @@ function customcert_extend_settings_navigation(settings_navigation $settings, na
  * @return void
  */
 function mod_customcert_myprofile_navigation(core_user\output\myprofile\tree $tree, $user, $iscurrentuser, $course) {
-    navigation_callbacks::myprofile_navigation($tree, $user, $iscurrentuser, $course);
+    global $USER;
+
+    if (
+        ($user->id != $USER->id)
+            && !has_capability('mod/customcert:viewallcertificates', context_system::instance())
+    ) {
+        return;
+    }
+
+    $params = [
+        'userid' => $user->id,
+    ];
+    if ($course) {
+        $params['course'] = $course->id;
+    }
+    $url = new moodle_url('/mod/customcert/my_certificates.php', $params);
+    $node = new core_user\output\myprofile\node(
+        'miscellaneous',
+        'mycustomcerts',
+        get_string('mycertificates', 'customcert'),
+        null,
+        $url
+    );
+    $tree->add_node($node);
 }
 
 /**
@@ -252,14 +506,49 @@ function mod_customcert_myprofile_navigation(core_user\output\myprofile\tree $tr
  * @return \core\output\inplace_editable
  */
 function mod_customcert_inplace_editable($itemtype, $itemid, $newvalue) {
-    return ajax_callbacks::inplace_editable($itemtype, (int)$itemid, $newvalue);
+    global $DB, $PAGE;
+
+    if ($itemtype === 'elementname') {
+        $element = $DB->get_record('customcert_elements', ['id' => $itemid], '*', MUST_EXIST);
+        $page = $DB->get_record('customcert_pages', ['id' => $element->pageid], '*', MUST_EXIST);
+        $template = $DB->get_record('customcert_templates', ['id' => $page->templateid], '*', MUST_EXIST);
+
+        // Set the template object.
+        $template = new \mod_customcert\template($template);
+        // Perform checks.
+        if ($cm = $template->get_cm()) {
+            require_login($cm->course, false, $cm);
+        } else {
+            $PAGE->set_context(context_system::instance());
+            require_login();
+        }
+        // Make sure the user has the required capabilities.
+        $template->require_manage();
+
+        // Clean input and update the record.
+        $updateelement = new stdClass();
+        $updateelement->id = $element->id;
+        $updateelement->name = clean_param($newvalue, PARAM_TEXT);
+        $DB->update_record('customcert_elements', $updateelement);
+
+        return new \core\output\inplace_editable(
+            'mod_customcert',
+            'elementname',
+            $element->id,
+            true,
+            $updateelement->name,
+            $updateelement->name
+        );
+    }
 }
 
 /**
  * Get icon mapping for font-awesome.
  */
 function mod_customcert_get_fontawesome_icon_map() {
-    return feature_callbacks::get_fontawesome_icon_map();
+    return [
+        'mod_customcert:download' => 'fa-download',
+    ];
 }
 
 /**
@@ -268,23 +557,34 @@ function mod_customcert_get_fontawesome_icon_map() {
  * Precedence:
  *   1. Certificate's forced language.
  *   2. Course language.
- *   3. Current session language, only when $usesessionlang is true and the language is installed.
- *   4. User profile language.
- *   5. Site default.
+ *   3. User profile language.
+ *   4. Site default.
  *
  * @param stdClass $customcert Certificate record.
  * @param stdClass|null $user Target user - falls back to global $USER if not specified.
  * @param string|null $courselang Course language, if available.
- * @param bool $usesessionlang Honour the session language. Ignored unless $user is the current user.
  * @return string Language code to use.
  */
-function mod_customcert_get_language_to_use(
-    stdClass $customcert,
-    ?stdClass $user = null,
-    ?string $courselang = null,
-    bool $usesessionlang = false
-): string {
-    return feature_callbacks::get_language_to_use($customcert, $user, $courselang, $usesessionlang);
+function mod_customcert_get_language_to_use(stdClass $customcert, ?stdClass $user = null, ?string $courselang = null): string {
+    global $CFG, $USER;
+
+    if (empty($user)) {
+        $user = $USER;
+    }
+
+    if (!empty($customcert->language)) {
+        return $customcert->language;
+    }
+
+    if (!empty($courselang)) {
+        return $courselang;
+    }
+
+    if (!empty($user) && !empty($user->lang)) {
+        return $user->lang;
+    }
+
+    return $CFG->lang;
 }
 
 /**
@@ -294,5 +594,17 @@ function mod_customcert_get_language_to_use(
  * @return bool True if language was switched.
  */
 function mod_customcert_apply_runtime_language(string $language): bool {
-    return feature_callbacks::apply_runtime_language($language);
+    if (empty($language)) {
+        return false;
+    }
+
+    $activelangs = get_string_manager()->get_list_of_translations();
+    $current = current_language();
+
+    if (array_key_exists($language, $activelangs) && $language !== $current) {
+        force_current_language($language);
+        return true;
+    }
+
+    return false;
 }

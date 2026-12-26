@@ -4,11 +4,11 @@ moodle-availability_cohort
 Changes
 -------
 
-### v5.3-r3
+### v4.5-r6
 
 * 2026-11-15 - Improvement: Fetch the available cohorts only once per form render in the restriction editor instead of running the same database query twice.
 
-### v5.3-r2
+### v4.5-r5
 
 * 2026-10-28 - Documentation: Explain in the README that the 'any cohort' restriction also considers hidden cohorts and cohorts which the editing user can't view.
 * 2026-10-28 - Improvement: Apply cohort restrictions to user lists, just like group restrictions, so that users who are excluded by a cohort restriction are not listed anymore as users who can access the activity or section, for example in the assignment grading table. Users who can view hidden activities or sections are still listed.
@@ -16,38 +16,18 @@ Changes
 * 2026-10-28 - Bugfix: Evaluate the 'any cohort' restriction against the course of the restricted activity or section instead of the course of the current page, so that it is not checked against the wrong cohorts on cross-course pages like the Dashboard or in scheduled tasks.
 * 2026-10-28 - Bugfix: Do not silently drop cohort restrictions when restoring or duplicating a course. Restrictions on existing cohorts are always kept now, even if the restoring user can't view the cohort or the cohort's category is not a parent of the course. Restrictions on cohorts which do not exist on the target site are kept by default or removed if the new 'Clean up restrictions on restore' setting is enabled.
 
-### v5.3-r1
-
-* 2026-10-05 - Prepare compatibility for Moodle 5.3.
-
-### v5.2-r3
+### v4.5-r4
 
 * 2026-10-10 - Bugfix: Defer the formatting of the cohort name in the restriction description with description_format_string() to avoid a '$PAGE->context was not set' debugging notice when a student opens a cohort-restricted activity directly, resolves #22.
 
-### v5.2-r2
+### v4.5-r3
 
 * 2026-07-05 - Bugfix: Optionally remove orphaned cohort restrictions when a cohort is deleted, so that affected activities and sections do not stay hidden from everyone, resolves #18.
 
-### v5.2-r1
-
-* 2026-04-20 - Prepare compatibility for Moodle 5.2.
-
-### v5.1-r2
-
-* 2026-03-14 - Bootstrap Update: Replace custom-select class with form-select
-
-### v5.1-r1
-
-* 2025-10-26 - Prepare compatibility for Moodle 5.1.
-
-### v5.0-r2
+### v4.5-r2
 
 * 2025-10-15 - Make codechecker happy again
 * 2025-10-15 - Tests: Switch Github actions workflows to reusable workflows by Moodle an Hochschulen e.V.
-
-### v5.0-r1
-
-* 2025-04-14 - Prepare compatibility for Moodle 5.0.
 
 ### v4.5-r1
 

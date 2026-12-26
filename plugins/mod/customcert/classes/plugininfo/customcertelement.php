@@ -24,7 +24,6 @@
 
 namespace mod_customcert\plugininfo;
 
-use admin_settingpage;
 use core\plugininfo\base;
 
 /**
@@ -40,13 +39,18 @@ class customcertelement extends base {
      *
      * @return bool
      */
-    #[\Override]
-    public function is_uninstall_allowed(): bool {
+    public function is_uninstall_allowed() {
         return false;
     }
 
-    #[\Override]
-    public function load_settings(\part_of_admin_tree $adminroot, $parentnodename, $hassiteconfig): void {
+    /**
+     * Loads plugin settings to the settings tree.
+     *
+     * @param \part_of_admin_tree $adminroot
+     * @param string $parentnodename
+     * @param bool $hassiteconfig whether the current user has moodle/site:config capability
+     */
+    public function load_settings(\part_of_admin_tree $adminroot, $parentnodename, $hassiteconfig) {
         global $CFG, $USER, $DB, $OUTPUT, $PAGE;
         $ADMIN = $adminroot;
         $plugininfo = $this;
@@ -60,14 +64,18 @@ class customcertelement extends base {
         }
 
         $section = $this->get_settings_section_name();
-        $settings = new admin_settingpage($section, $this->displayname, 'moodle/site:config', false);
+        $settings = new \admin_settingpage($section, $this->displayname, 'moodle/site:config', false);
 
         include($this->full_path('settings.php'));
         $ADMIN->add($parentnodename, $settings);
     }
 
-    #[\Override]
-    public function get_settings_section_name(): ?string {
+    /**
+     * Get the settings section name.
+     *
+     * @return null|string the settings section name.
+     */
+    public function get_settings_section_name() {
         if (file_exists($this->full_path('settings.php'))) {
             return 'customcertelement_' . $this->name;
         } else {

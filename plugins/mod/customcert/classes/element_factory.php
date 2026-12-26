@@ -15,58 +15,39 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Backward-compatibility shim for mod_customcert\element_factory.
+ * Contains the factory class responsible for creating custom certificate instances.
  *
  * @package    mod_customcert
  * @copyright  2017 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace mod_customcert;
 
 /**
- * Deprecated element factory shim.
+ * The factory class responsible for creating custom certificate instances.
  *
- * @deprecated since Moodle 5.2 — use mod_customcert\service\element_factory instead.
- *   This class exists solely to avoid hard BC breaks for third-party code that calls
- *   \mod_customcert\element_factory::get_element_instance() directly and relies on the
- *   raw plugin object it returns. It will be removed in the Moodle 6.0-compatible release.
+ * @package    mod_customcert
+ * @copyright  2017 Mark Nelson <mdjnelson@gmail.com>
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class element_factory {
     /**
-     * Returns an element instance for the given record.
+     * Returns an instance of the element class.
      *
-     * Returns the raw plugin object, never wrapped, so historical instanceof checks and
-     * plugin-specific members keep working. No return type: historically this returned
-     * either an object or the boolean `false`.
-     *
-     * @deprecated since Moodle 5.2 — use
-     *   \mod_customcert\service\element_factory::build_with_defaults()->create_from_record() instead.
-     * @param mixed $element A record from customcert_elements.
-     * @return mixed Element instance or false if the element class does not exist.
+     * @param \stdClass $element the element
+     * @return \mod_customcert\element|bool returns the instance of the element class, or false if element
+     *         class does not exists.
      */
     public static function get_element_instance($element) {
-        debugging(
-            '\mod_customcert\element_factory::get_element_instance() is deprecated. Use '
-            . '\mod_customcert\service\element_factory::build_with_defaults()->create_from_record() instead. '
-            . 'This compatibility shim will be removed in the Moodle 6.0-compatible release.',
-            DEBUG_DEVELOPER
-        );
-
-        $elementtype = $element->element ?? '';
-        $classname = '\\customcertelement_' . $elementtype . '\\element';
-        // Check existence first, so a missing plugin never triggers a get_string() lookup.
-        if (!class_exists($classname)) {
-            return false;
-        }
+        // Get the class name.
+        $classname = '\\customcertelement_' . $element->element . '\\element';
 
         $data = new \stdClass();
         $data->id = $element->id ?? null;
         $data->pageid = $element->pageid ?? null;
-        $data->name = $element->name ?? get_string('pluginname', 'customcertelement_' . $elementtype);
-        $data->element = $element->element ?? null;
+        $data->name = $element->name ?? get_string('pluginname', 'customcertelement_' . $element->element);
+        $data->element = $element->element;
         $data->data = $element->data ?? null;
         $data->font = $element->font ?? null;
         $data->fontsize = $element->fontsize ?? null;
@@ -76,6 +57,12 @@ class element_factory {
         $data->width = $element->width ?? null;
         $data->refpoint = $element->refpoint ?? null;
         $data->alignment = $element->alignment ?? null;
-        return new $classname($data);
+
+        // Ensure the necessary class exists.
+        if (class_exists($classname)) {
+            return new $classname($data);
+        }
+
+        return false;
     }
 }

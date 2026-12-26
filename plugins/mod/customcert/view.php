@@ -22,21 +22,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use core\output\notification;
-use core\session\manager;
-use core\task\manager as taskmanager;
-use mod_customcert\local\pagination;
-use mod_customcert\download_access;
-use mod_customcert\event\course_module_viewed;
-use mod_customcert\report_table;
-use mod_customcert\service\certificate_issue_service;
-use mod_customcert\service\certificate_time_service;
-use mod_customcert\service\issue_repository;
-use mod_customcert\service\pdf_generation_service;
-use mod_customcert\service\template_repository;
-use mod_customcert\task\generate_instance_certificates_download_task;
-use mod_customcert\template;
-
 require_once('../../config.php');
 
 $id = required_param('id', PARAM_INT);
@@ -44,17 +29,15 @@ $downloadown = optional_param('downloadown', false, PARAM_BOOL);
 $downloadall = optional_param('downloadall', 0, PARAM_INT);
 $downloadtable = optional_param('download', null, PARAM_ALPHA);
 $downloadissue = optional_param('downloadissue', 0, PARAM_INT);
-$issueid = optional_param('issueid', 0, PARAM_INT);
 $deleteissue = optional_param('deleteissue', 0, PARAM_INT);
 $confirm = optional_param('confirm', false, PARAM_BOOL);
 $page = optional_param('page', 0, PARAM_INT);
-$perpage = optional_param('perpage', pagination::CUSTOMCERT_PER_PAGE, PARAM_INT);
-$search = trim(optional_param('search', '', PARAM_TEXT));
+$perpage = optional_param('perpage', \mod_customcert\certificate::CUSTOMCERT_PER_PAGE, PARAM_INT);
 
 $cm = get_coursemodule_from_id('customcert', $id, 0, false, MUST_EXIST);
 $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
 $customcert = $DB->get_record('customcert', ['id' => $cm->instance], '*', MUST_EXIST);
-$template = (new template_repository())->get_by_id_or_fail((int)$customcert->templateid);
+$template = $DB->get_record('customcert_templates', ['id' => $customcert->templateid], '*', MUST_EXIST);
 
 // Ensure the user is allowed to view this page.
 require_login($course, false, $cm);
@@ -65,18 +48,13 @@ $canreceive = has_capability('mod/customcert:receiveissue', $context);
 $canmanage = has_capability('mod/customcert:manage', $context);
 $canviewreport = has_capability('mod/customcert:viewreport', $context);
 
+// Initialise $PAGE.
 $pageurl = new moodle_url('/mod/customcert/view.php', ['id' => $cm->id]);
-if ($search !== '') {
-    $pageurl->param('search', $search);
-}
-$perpageparam = $perpage != pagination::CUSTOMCERT_PER_PAGE ? ['perpage' => $perpage] : [];
-$pageurl->params($perpageparam);
 \mod_customcert\page_helper::page_setup($pageurl, $context, format_string($customcert->name));
 
 // Check if the user can view the certificate based on time spent in course.
 if ($customcert->requiredtime && !$canmanage) {
-    $timeservice = certificate_time_service::create();
-    if ($timeservice->get_course_time((int)$course->id, (int)$USER->id) < ($customcert->requiredtime * 60)) {
+    if (\mod_customcert\certificate::get_course_time($course->id) < ($customcert->requiredtime * 60)) {
         $a = new stdClass();
         $a->requiredtime = $customcert->requiredtime;
         $url = new moodle_url('/course/view.php', ['id' => $course->id]);
@@ -85,11 +63,10 @@ if ($customcert->requiredtime && !$canmanage) {
     }
 }
 
+// Check if we are deleting an issue.
 if ($deleteissue && $canmanage && confirm_sesskey()) {
-    $searchparam = $search !== '' ? ['search' => $search] : [];
-    $reporturl = new moodle_url('/mod/customcert/view.php', ['id' => $id] + $searchparam);
     if (!$confirm) {
-        $nourl = $reporturl;
+        $nourl = new moodle_url('/mod/customcert/view.php', ['id' => $id]);
         $yesurl = new moodle_url(
             '/mod/customcert/view.php',
             [
@@ -97,9 +74,10 @@ if ($deleteissue && $canmanage && confirm_sesskey()) {
                 'deleteissue' => $deleteissue,
                 'confirm' => 1,
                 'sesskey' => sesskey(),
-            ] + $searchparam
+            ]
         );
 
+        // Show a confirmation page.
         $PAGE->navbar->add(get_string('deleteconfirm', 'customcert'));
         $message = get_string('deleteissueconfirm', 'customcert');
         echo $OUTPUT->header();
@@ -109,10 +87,11 @@ if ($deleteissue && $canmanage && confirm_sesskey()) {
         exit();
     }
 
-    $issuerepo = new issue_repository();
-    $issue = $issuerepo->get_by_id_or_fail((int)$deleteissue);
-    $issuerepo->delete_for_certificate((int)$deleteissue, (int)$customcert->id);
+    // Delete the issue.
+    $issue = $DB->get_record('customcert_issues', ['id' => $deleteissue, 'customcertid' => $customcert->id], '*', MUST_EXIST);
+    $DB->delete_records('customcert_issues', ['id' => $deleteissue, 'customcertid' => $customcert->id]);
 
+    // Trigger event.
     $cm = get_coursemodule_from_instance('customcert', $customcert->id, 0, false, MUST_EXIST);
     $context = \context_module::instance($cm->id);
     $event = \mod_customcert\event\issue_deleted::create([
@@ -122,46 +101,30 @@ if ($deleteissue && $canmanage && confirm_sesskey()) {
     ]);
     $event->trigger();
 
-    redirect($reporturl);
+    // Redirect back to the manage templates page.
+    redirect(new moodle_url('/mod/customcert/view.php', ['id' => $id]));
 }
 
+// Get the current groups mode.
 if ($groupmode = groups_get_activity_groupmode($cm)) {
     groups_get_activity_group($cm, true);
 }
 
-$issuerepo = new issue_repository();
-
+// Check if we are downloading all certificates.
 if ($downloadall && $canviewreport && confirm_sesskey()) {
-    $recipients = $issuerepo->get_issues($customcert->id, $cm, 0, 0);
+    $template = new \mod_customcert\template($template);
+    $issues = \mod_customcert\certificate::get_issues($customcert->id, $groupmode, $cm, 0, 0);
 
     // The button is not visible if there are no issues, so in this case just redirect back to this page.
-    $returnurl = new moodle_url('/mod/customcert/view.php', ['id' => $id]);
-    if (empty($recipients)) {
-        redirect($returnurl);
+    if (empty($issues)) {
+        redirect(new moodle_url('/mod/customcert/view.php', ['id' => $id]));
     }
 
-    // The group is stored in the session, which the task cannot see, so it is passed to the task explicitly.
-    // The task checks the requester's access again when it runs.
-    // Avoid queueing duplicate tasks if the user submits the request more than once before it runs.
-    taskmanager::queue_adhoc_task(
-        generate_instance_certificates_download_task::create_request(
-            (int) $USER->id,
-            (int) $cm->id,
-            (int) groups_get_activity_group($cm),
-            array_map(static fn(stdClass $recipient): int => (int) $recipient->id, $recipients)
-        ),
-        true
-    );
-
-    redirect(
-        $returnurl,
-        get_string('downloadallissuedcertificatesqueued', 'customcert'),
-        null,
-        notification::NOTIFY_SUCCESS
-    );
+    \mod_customcert\certificate::download_all_issues_for_instance($template, $issues);
+    exit();
 }
 
-$event = course_module_viewed::create([
+$event = \mod_customcert\event\course_module_viewed::create([
     'objectid' => $customcert->id,
     'context' => $context,
 ]);
@@ -169,9 +132,12 @@ $event->add_record_snapshot('course', $course);
 $event->add_record_snapshot('customcert', $customcert);
 $event->trigger();
 
+// Check that we are not downloading a certificate PDF.
 if (!$downloadown && !$downloadissue) {
+    // Generate the table to the report if there are issues to display.
     if ($canviewreport) {
-        $reporttable = new report_table($customcert->id, $cm, $downloadtable, $search);
+        // Get the total number of issues.
+        $reporttable = new \mod_customcert\report_table($customcert->id, $cm, $groupmode, $downloadtable);
         $reporttable->define_baseurl($pageurl);
 
         if ($reporttable->is_downloading()) {
@@ -182,12 +148,15 @@ if (!$downloadown && !$downloadissue) {
 
     // If the current user has been issued a customcert generate HTML to display the details.
     $issuehtml = '';
-    $issue = !$canmanage ? pdf_generation_service::create()->get_issue_for_user($customcert, (int)$USER->id) : null;
-    if ($issue) {
+    $issues = $DB->get_records('customcert_issues', ['userid' => $USER->id, 'customcertid' => $customcert->id]);
+    if ($issues && !$canmanage) {
+        // Get the most recent issue (there should only be one).
+        $issue = reset($issues);
         $issuestring = get_string('receiveddate', 'customcert') . ': ' . userdate($issue->timecreated);
         $issuehtml = $OUTPUT->box($issuestring);
     }
 
+    // Create the button to download the customcert.
     $downloadbutton = '';
     $renderbuttoncourse = '';
     $displayreturnbutton = get_config('customcert', 'returncourse');
@@ -204,21 +173,10 @@ if (!$downloadown && !$downloadissue) {
         }
     }
 
-    // Render the table first: it already counts the matching recipients. The bulk download is not affected by
-    // the search, so its button depends on the unfiltered total.
-    $tablehtml = '';
-    $numissues = 0;
-    $totalissues = 0;
-    if (isset($reporttable)) {
-        ob_start();
-        $reporttable->out($perpage, false);
-        $tablehtml = ob_get_clean();
-        $numissues = $reporttable->totalrows;
-        $totalissues = $search === '' ? $numissues : $issuerepo->get_number_of_issues($customcert->id, $cm);
-    }
+    $numissues = \mod_customcert\certificate::get_number_of_issues($customcert->id, $cm, $groupmode);
 
     $downloadallbutton = '';
-    if ($canviewreport && $totalissues > 0) {
+    if ($canviewreport && $numissues > 0) {
         $linkname = get_string('downloadallissuedcertificates', 'customcert');
         $link = new moodle_url(
             '/mod/customcert/view.php',
@@ -233,6 +191,7 @@ if (!$downloadown && !$downloadissue) {
         $downloadallbutton = $OUTPUT->render($downloadallbutton);
     }
 
+    // Output all the page data.
     echo $OUTPUT->header();
     echo $issuehtml;
     echo $downloadbutton;
@@ -241,42 +200,16 @@ if (!$downloadown && !$downloadissue) {
         echo $renderbuttoncourse;
     }
     if (isset($reporttable)) {
-        echo $OUTPUT->heading(get_string('listofissuedcertificates', 'customcert', $numissues), 3);
+        echo $OUTPUT->heading(get_string('listofissues', 'customcert', $numissues), 3);
         groups_print_activity_menu($cm, $pageurl);
-        if ($totalissues > 0 || $search !== '') {
-            $clearlink = '';
-            if ($search !== '') {
-                $clearlink = html_writer::link(
-                    new moodle_url('/mod/customcert/view.php', ['id' => $cm->id] + $perpageparam),
-                    get_string('clear')
-                );
-            }
-            echo $OUTPUT->render_from_template('core/search_input', [
-                'action' => (new moodle_url('/mod/customcert/view.php'))->out(false),
-                'hiddenfields' => array_map(
-                    static fn($name, $value) => ['name' => $name, 'value' => $value],
-                    array_keys(['id' => $cm->id] + $perpageparam),
-                    ['id' => $cm->id] + $perpageparam
-                ),
-                'inputname' => 'search',
-                'searchstring' => get_string('searchrecipients', 'customcert'),
-                'query' => $search,
-                'extraclasses' => 'my-3',
-                'otherfields' => $clearlink,
-            ]);
-        }
-        if ($search !== '' && $numissues == 0) {
-            echo $OUTPUT->notification(get_string('norecipientsfound', 'customcert'), 'info');
-        } else {
-            echo $tablehtml;
-        }
+        echo $reporttable->out($perpage, false);
     }
     echo $OUTPUT->footer($course);
     exit();
 } else if ($canreceive || $canviewreport) {
     // Output to pdf.
+    // Set the userid value of who we are downloading the certificate for.
     $userid = $USER->id;
-    $requestedissueid = null;
     if ($downloadown) {
         if (!data_submitted()) {
             throw new moodle_exception('invalidrequest');
@@ -285,25 +218,20 @@ if (!$downloadown && !$downloadissue) {
         require_capability('mod/customcert:receiveissue', $context);
         require_sesskey();
 
-        if (!(new issue_repository())->exists_for_user((int)$customcert->id, (int)$USER->id)) {
-            $issueservice = certificate_issue_service::create();
-            $issueservice->issue_certificate((int)$customcert->id, (int)$USER->id);
+        // Create new customcert issue record if one does not already exist.
+        if (!$DB->record_exists('customcert_issues', ['userid' => $USER->id, 'customcertid' => $customcert->id])) {
+            \mod_customcert\certificate::issue_certificate($customcert->id, $USER->id);
         }
 
+        // Set the custom certificate as viewed.
         $completion = new completion_info($course);
         $completion->set_module_viewed($cm);
     } else if ($downloadissue && $canviewreport) {
-        download_access::require_download_for_user($cm, $downloadissue);
+        \mod_customcert\download_access::require_download_for_user($cm, $downloadissue);
 
         // Only allow downloading a certificate PDF for a user who has actually been issued one.
-        if (!(new issue_repository())->exists_for_user((int)$customcert->id, (int)$downloadissue)) {
+        if (!$DB->record_exists('customcert_issues', ['userid' => $downloadissue, 'customcertid' => $customcert->id])) {
             throw new moodle_exception('You have not been issued a certificate');
-        }
-        if ($issueid) {
-            if (!$issuerepo->find_by_id_for_user_certificate((int)$issueid, (int)$customcert->id, (int)$downloadissue)) {
-                throw new moodle_exception('invalidrequest');
-            }
-            $requestedissueid = (int)$issueid;
         }
         $userid = $downloadissue;
     }
@@ -313,10 +241,10 @@ if (!$downloadown && !$downloadissue) {
         redirect(new moodle_url('/mod/customcert/view.php', ['id' => $cm->id]));
     }
 
-    manager::write_close();
+    \core\session\manager::write_close();
 
-    $template = template::from_record((new template_repository())->get_by_id_or_fail((int)$template->id));
-    $pdfservice = pdf_generation_service::create();
-    $pdfservice->generate_pdf($template, userid: (int)$userid, usesessionlang: true, issueid: $requestedissueid);
+    // Now we want to generate the PDF.
+    $template = new \mod_customcert\template($template);
+    $template->generate_pdf(false, $userid);
     exit();
 }

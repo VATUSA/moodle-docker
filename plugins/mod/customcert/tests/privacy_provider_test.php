@@ -24,22 +24,10 @@
 
 namespace mod_customcert;
 
-use core_privacy\local\request\approved_contextlist;
-use core_privacy\local\request\approved_userlist;
-use core_privacy\local\request\userlist;
 use stdClass;
 use context_module;
 use context_system;
 use mod_customcert\privacy\provider;
-use mod_customcert\service\certificate_issue_service;
-use mod_customcert\service\pdf_generation_service;
-use mod_customcert\tests\fixtures\stored_certificate_helpers;
-use core_privacy\local\request\writer;
-use core_privacy\tests\provider_testcase;
-
-defined('MOODLE_INTERNAL') || die();
-
-require_once(__DIR__ . '/fixtures/stored_certificate_helpers.php');
 
 /**
  * Privacy provider tests class.
@@ -48,17 +36,11 @@ require_once(__DIR__ . '/fixtures/stored_certificate_helpers.php');
  * @copyright  2018 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-#[\PHPUnit\Framework\Attributes\CoversMethod(provider::class, 'get_contexts_for_userid')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(provider::class, 'get_users_in_context')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(provider::class, 'export_user_data')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(provider::class, 'delete_data_for_all_users_in_context')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(provider::class, 'delete_data_for_user')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(provider::class, 'delete_data_for_users')]
-final class privacy_provider_test extends provider_testcase {
-    use stored_certificate_helpers;
-
+final class privacy_provider_test extends \core_privacy\tests\provider_testcase {
     /**
      * Test for provider::get_contexts_for_userid().
+     *
+     * @covers \provider::get_contexts_for_userid
      */
     public function test_get_contexts_for_userid(): void {
         $this->resetAfterTest();
@@ -88,6 +70,8 @@ final class privacy_provider_test extends provider_testcase {
 
     /**
      * Test for provider::get_users_in_context().
+     *
+     * @covers \provider::get_users_in_context()
      */
     public function test_get_users_in_context(): void {
         $this->resetAfterTest();
@@ -101,7 +85,7 @@ final class privacy_provider_test extends provider_testcase {
         // Call get_users_in_context() when the customcert hasn't any user.
         $cm = get_coursemodule_from_instance('customcert', $customcert1->id);
         $cmcontext = context_module::instance($cm->id);
-        $userlist = new userlist($cmcontext, 'mod_customcert');
+        $userlist = new \core_privacy\local\request\userlist($cmcontext, 'mod_customcert');
         provider::get_users_in_context($userlist);
 
         // Check no user has been returned.
@@ -127,18 +111,22 @@ final class privacy_provider_test extends provider_testcase {
 
     /**
      * Test for provider::get_users_in_context() with invalid context type.
+     *
+     * @covers \provider::get_users_in_context()
      */
     public function test_get_users_in_context_invalid_context_type(): void {
         $systemcontext = context_system::instance();
 
-        $userlist = new userlist($systemcontext, 'mod_customcert');
-        provider::get_users_in_context($userlist);
+        $userlist = new \core_privacy\local\request\userlist($systemcontext, 'mod_customcert');
+        \mod_customcert\privacy\provider::get_users_in_context($userlist);
 
         $this->assertCount(0, $userlist->get_userids());
     }
 
     /**
      * Test for provider::export_user_data().
+     *
+     * @covers \provider::export_user_data()
      */
     public function test_export_for_context(): void {
         $this->resetAfterTest();
@@ -157,7 +145,7 @@ final class privacy_provider_test extends provider_testcase {
         // Export all of the data for the context for user 1.
         $cmcontext = context_module::instance($customcert->cmid);
         $this->export_context_data_for_user($user1->id, $cmcontext, 'mod_customcert');
-        $writer = writer::with_context($cmcontext);
+        $writer = \core_privacy\local\request\writer::with_context($cmcontext);
 
         $this->assertTrue($writer->has_any_data());
 
@@ -168,12 +156,43 @@ final class privacy_provider_test extends provider_testcase {
         foreach ($issues as $issue) {
             $this->assertArrayHasKey('code', $issue);
             $this->assertArrayHasKey('emailed', $issue);
+            $this->assertArrayHasKey('studentemailed', $issue);
             $this->assertArrayHasKey('timecreated', $issue);
         }
     }
 
     /**
+     * NULL studentemailed (legacy/unknown) must export as a distinct value, never silently
+     * collapsed into the same "No" shown for the explicit, retryable 0 state.
+     *
+     * @covers \provider::export_user_data()
+     */
+    public function test_export_for_context_studentemailed_tri_state(): void {
+        global $DB;
+
+        $this->resetAfterTest();
+
+        $course = $this->getDataGenerator()->create_course();
+        $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
+        $user = $this->getDataGenerator()->create_user();
+
+        // The create_certificate_issue() helper does not set studentemailed, so it is left NULL by default.
+        $this->create_certificate_issue($customcert->id, $user->id);
+        $issueid = $DB->get_field('customcert_issues', 'id', ['customcertid' => $customcert->id, 'userid' => $user->id]);
+        $this->assertNull($DB->get_field('customcert_issues', 'studentemailed', ['id' => $issueid]));
+
+        $cmcontext = context_module::instance($customcert->cmid);
+        $this->export_context_data_for_user($user->id, $cmcontext, 'mod_customcert');
+        $writer = \core_privacy\local\request\writer::with_context($cmcontext);
+
+        $issue = reset($writer->get_data()->issues);
+        $this->assertEquals(get_string('studentemailedunknown', 'customcert'), $issue['studentemailed']);
+    }
+
+    /**
      * Test for provider::delete_data_for_all_users_in_context().
+     *
+     * @covers \provider::delete_data_for_all_users_in_context()
      */
     public function test_delete_data_for_all_users_in_context(): void {
         global $DB;
@@ -214,6 +233,8 @@ final class privacy_provider_test extends provider_testcase {
 
     /**
      * Test for provider::delete_data_for_user().
+     *
+     * @covers \provider::delete_data_for_user()
      */
     public function test_delete_data_for_user(): void {
         global $DB;
@@ -235,8 +256,8 @@ final class privacy_provider_test extends provider_testcase {
         $count = $DB->count_records('customcert_issues', ['customcertid' => $customcert->id]);
         $this->assertEquals(2, $count);
 
-        $context = context_module::instance($customcert->cmid);
-        $contextlist = new approved_contextlist(
+        $context = \context_module::instance($customcert->cmid);
+        $contextlist = new \core_privacy\local\request\approved_contextlist(
             $user1,
             'customcert',
             [$context->id]
@@ -256,6 +277,8 @@ final class privacy_provider_test extends provider_testcase {
 
     /**
      * Test for provider::delete_data_for_users().
+     *
+     * @covers \provider::delete_data_for_users()
      */
     public function test_delete_data_for_users(): void {
         global $DB;
@@ -266,7 +289,6 @@ final class privacy_provider_test extends provider_testcase {
         $course = $this->getDataGenerator()->create_course();
         $customcert1 = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
         $customcert2 = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
-
         $cm1 = get_coursemodule_from_instance('customcert', $customcert1->id);
         $cm2 = get_coursemodule_from_instance('customcert', $customcert2->id);
         $user1 = $this->getDataGenerator()->create_user();
@@ -285,7 +307,7 @@ final class privacy_provider_test extends provider_testcase {
         $this->assertEquals(2, $count);
 
         $context1 = context_module::instance($cm1->id);
-        $approveduserlist = new approved_userlist(
+        $approveduserlist = new \core_privacy\local\request\approved_userlist(
             $context1,
             'customcert',
             [$user1->id, $user2->id]
@@ -305,93 +327,6 @@ final class privacy_provider_test extends provider_testcase {
     }
 
     /**
-     * Issue certificates to two users of an activity that keeps copies, and store their PDFs.
-     *
-     * @return array The activity, the two users and their issue ids: [activity, user1, user2, issue1, issue2].
-     */
-    private function create_stored_certificates(): array {
-        $this->setAdminUser();
-        $customcert = $this->create_certificate();
-        [$user1, $issue1] = $this->issue_to_new_user($customcert);
-        [$user2, $issue2] = $this->issue_to_new_user($customcert);
-        $service = pdf_generation_service::create();
-        $template = $this->get_template($customcert);
-        $service->generate_pdf($template, false, (int)$user1->id, true);
-        $service->generate_pdf($template, false, (int)$user2->id, true);
-
-        return [$customcert, $user1, $user2, $issue1, $issue2];
-    }
-
-    /**
-     * Stored certificates are exported with the data of their recipient only.
-     */
-    public function test_export_includes_stored_certificate(): void {
-        $this->resetAfterTest();
-
-        [$customcert, $user1, , $issue1, $issue2] = $this->create_stored_certificates();
-        $cmcontext = context_module::instance($customcert->cmid);
-
-        $this->export_context_data_for_user((int)$user1->id, $cmcontext, 'mod_customcert');
-        $writer = writer::with_context($cmcontext);
-
-        $files = $writer->get_files([get_string('storedcertificates', 'customcert'), (string)$issue1]);
-        $this->assertSame(['certificate.pdf'], array_keys($files));
-        $this->assertSame($this->get_stored_file($issue1)->get_content(), $files['certificate.pdf']->get_content());
-        $this->assertSame([], $writer->get_files([get_string('storedcertificates', 'customcert'), (string)$issue2]));
-    }
-
-    /**
-     * Deleting one user's data deletes their stored certificate, not another user's.
-     */
-    public function test_delete_data_for_user_deletes_stored_certificate(): void {
-        $this->resetAfterTest();
-
-        [$customcert, $user1, , $issue1, $issue2] = $this->create_stored_certificates();
-
-        provider::delete_data_for_user(new approved_contextlist(
-            $user1,
-            'customcert',
-            [context_module::instance($customcert->cmid)->id]
-        ));
-
-        $this->assertNull($this->get_stored_file($issue1));
-        $this->assertNotNull($this->get_stored_file($issue2));
-    }
-
-    /**
-     * Deleting the data of some users in a context deletes their stored certificates only.
-     */
-    public function test_delete_data_for_users_deletes_stored_certificates(): void {
-        $this->resetAfterTest();
-
-        [$customcert, $user1, , $issue1, $issue2] = $this->create_stored_certificates();
-        $context = context_module::instance($customcert->cmid);
-
-        provider::delete_data_for_users(new approved_userlist($context, 'customcert', [$user1->id]));
-
-        $this->assertNull($this->get_stored_file($issue1));
-        $this->assertNotNull($this->get_stored_file($issue2));
-    }
-
-    /**
-     * Deleting all data in a context deletes every stored certificate of the activity, and no others.
-     */
-    public function test_delete_data_for_all_users_deletes_stored_certificates(): void {
-        $this->resetAfterTest();
-
-        [$customcert, , , $issue1, $issue2] = $this->create_stored_certificates();
-        $other = $this->create_certificate();
-        [$otheruser, $otherissue] = $this->issue_to_new_user($other);
-        pdf_generation_service::create()->generate_pdf($this->get_template($other), false, (int)$otheruser->id, true);
-
-        provider::delete_data_for_all_users_in_context(context_module::instance($customcert->cmid));
-
-        $this->assertNull($this->get_stored_file($issue1));
-        $this->assertNull($this->get_stored_file($issue2));
-        $this->assertNotNull($this->get_stored_file($otherissue));
-    }
-
-    /**
      * Mimicks the creation of a customcert issue.
      *
      * There is no API we can use to insert an customcert issue, so we
@@ -408,8 +343,7 @@ final class privacy_provider_test extends provider_testcase {
         $customcertissue = new stdClass();
         $customcertissue->customcertid = $customcertid;
         $customcertissue->userid = $userid;
-        $service = certificate_issue_service::create();
-        $customcertissue->code = $service->generate_code();
+        $customcertissue->code = certificate::generate_code();
         $customcertissue->timecreated = time() + $i;
 
         // Insert the record into the database.

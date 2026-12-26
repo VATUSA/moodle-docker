@@ -24,8 +24,6 @@
 
 defined('MOODLE_INTERNAL') || die;
 
-use mod_customcert\admin_setting_link;
-
 $url = $CFG->wwwroot . '/mod/customcert/verify_certificate.php';
 
 $ADMIN->add('modsettings', new admin_category('customcert', get_string('pluginname', 'mod_customcert')));
@@ -45,7 +43,7 @@ $settings->add(new admin_setting_configcheckbox(
     0
 ));
 
-$settings->add(new admin_setting_link(
+$settings->add(new \mod_customcert\admin_setting_link(
     'customcert/verifycertificate',
     get_string('verifycertificate', 'customcert'),
     get_string('verifycertificatedesc', 'customcert'),
@@ -54,7 +52,7 @@ $settings->add(new admin_setting_link(
     ''
 ));
 
-$settings->add(new admin_setting_link(
+$settings->add(new \mod_customcert\admin_setting_link(
     'customcert/managetemplates',
     get_string('managetemplates', 'customcert'),
     get_string('managetemplatesdesc', 'customcert'),
@@ -63,7 +61,7 @@ $settings->add(new admin_setting_link(
     ''
 ));
 
-$settings->add(new admin_setting_link(
+$settings->add(new \mod_customcert\admin_setting_link(
     'customcert/uploadimage',
     get_string('uploadimage', 'customcert'),
     get_string('uploadimagedesc', 'customcert'),
@@ -73,7 +71,7 @@ $settings->add(new admin_setting_link(
 ));
 
 if (has_capability('mod/customcert:viewallcertificates', context_system::instance())) {
-    $settings->add(new admin_setting_link(
+    $settings->add(new \mod_customcert\admin_setting_link(
         'customcert/downloadallsitecerts',
         get_string('downloadallsitecertificates', 'customcert'),
         get_string('downloadallsitecertificatesdesc', 'customcert'),
@@ -111,6 +109,13 @@ $settings->add(new admin_setting_configcheckbox(
     0
 ));
 
+$settings->add(new admin_setting_configduration(
+    'customcert/certificateexecutionperiod',
+    get_string('certificateexecutionperiod', 'customcert'),
+    get_string('certificateexecutionperiod_desc', 'customcert'),
+    365 * DAYSECS
+));
+
 $settings->add(new admin_setting_configcheckbox(
     'customcert/returncourse',
     get_string('returncourse', 'customcert'),
@@ -130,8 +135,8 @@ $settings->add(new admin_setting_configselect(
     get_string('codegenerationmethod_desc', 'customcert'),
     0, // Default option (0 = Upper/lower/digits random string method).
     [
-        0 => get_string('codegenerationmethod_upperlowerdigits', 'customcert'),
-        1 => get_string('codegenerationmethod_digitshyphens', 'customcert'),
+        0 => get_string('codegenerationmethod_upperlowerdigits', 'customcert'), // Upper/lower/digits random string.
+        1 => get_string('codegenerationmethod_digitshyphens', 'customcert'), // Digits with hyphens numeric code.
     ]
 ));
 
@@ -140,23 +145,9 @@ $yesnooptions = [
     1 => get_string('yes'),
 ];
 $settings->add(new admin_setting_configselect(
-    'customcert/keeplocalcopy',
-    get_string('keeplocalcopy', 'customcert'),
-    get_string('keeplocalcopy_help', 'customcert'),
-    0,
-    $yesnooptions
-));
-$settings->add(new admin_setting_configselect(
     'customcert/emailstudents',
     get_string('emailstudents', 'customcert'),
     get_string('emailstudents_help', 'customcert'),
-    0,
-    $yesnooptions
-));
-$settings->add(new admin_setting_configselect(
-    'customcert/notifystudents',
-    get_string('notifystudents', 'customcert'),
-    get_string('notifystudents_help', 'customcert'),
     0,
     $yesnooptions
 ));
@@ -211,7 +202,7 @@ $ADMIN->add('customcert', $settings);
 
 // Element plugin settings.
 $ADMIN->add('customcert', new admin_category('customcertelements', get_string('elementplugins', 'customcert')));
-$plugins = core_plugin_manager::instance()->get_plugins_of_type('customcertelement');
+$plugins = \core_plugin_manager::instance()->get_plugins_of_type('customcertelement');
 foreach ($plugins as $plugin) {
     $plugin->load_settings($ADMIN, 'customcertelements', $hassiteconfig);
 }

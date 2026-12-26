@@ -24,13 +24,6 @@
 
 namespace mod_customcert\event;
 
-use context_system;
-use core\event\base;
-use mod_customcert\element\element_interface;
-use mod_customcert\service\page_repository;
-use mod_customcert\service\template_repository;
-use moodle_url;
-
 /**
  * Certificate template element created event class.
  *
@@ -38,17 +31,23 @@ use moodle_url;
  * @copyright 2023 Mark Nelson <mdjnelson@gmail.com>
  * @license   http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element_created extends base {
-    #[\Override]
-    protected function init(): void {
+class element_created extends \core\event\base {
+    /**
+     * Initialises the event.
+     */
+    protected function init() {
         $this->data['crud'] = 'c';
         $this->data['edulevel'] = self::LEVEL_OTHER;
         $this->data['objecttable'] = 'customcert_elements';
     }
 
-    #[\Override]
-    public function get_description(): string {
-        if ($this->contextlevel == context_system::instance()->contextlevel) {
+    /**
+     * Returns non-localised description of what happened.
+     *
+     * @return string
+     */
+    public function get_description() {
+        if ($this->contextlevel == \context_system::instance()->contextlevel) {
             // If CONTEXT_SYSTEM assume it's a template.
             return "The user with id '$this->userid' created the element with id '$this->objectid'.";
         } else {
@@ -58,20 +57,26 @@ class element_created extends base {
         }
     }
 
-    #[\Override]
-    public static function get_name(): string {
+    /**
+     * {@inheritdoc}
+     *
+     * @return string
+     */
+    public static function get_name() {
         return get_string('eventelementcreated', 'customcert');
     }
 
     /**
      * Create instance of event.
      *
-     * @param element_interface $element
+     * @param \mod_customcert\element $element
      * @return element_created
      */
-    public static function create_from_element(element_interface $element): element_created {
-        $page = (new page_repository())->get_by_id_or_fail($element->get_pageid());
-        $template = (new template_repository())->get_by_id_or_fail((int)$page->templateid);
+    public static function create_from_element(\mod_customcert\element $element): element_created {
+        global $DB;
+
+        $page = $DB->get_record('customcert_pages', ['id' => $element->get_pageid()]);
+        $template = $DB->get_record('customcert_templates', ['id' => $page->templateid]);
 
         $data = [
             'contextid' => $template->contextid,
@@ -81,24 +86,35 @@ class element_created extends base {
         return self::create($data);
     }
 
-    #[\Override]
-    public function get_url(): moodle_url {
-        if ($this->contextlevel == context_system::instance()->contextlevel) {
-            return new moodle_url('/mod/customcert/manage_templates.php');
+    /**
+     * Returns relevant URL.
+     * @return \moodle_url
+     */
+    public function get_url() {
+        if ($this->contextlevel == \context_system::instance()->contextlevel) {
+            return new \moodle_url('/mod/customcert/manage_templates.php');
         } else {
-            return new moodle_url(
+            return new \moodle_url(
                 '/mod/customcert/view.php',
                 ['id' => $this->contextinstanceid]
             );
         }
     }
 
-    #[\Override]
-    public static function get_objectid_mapping(): array {
+    /**
+     * {@inheritdoc}
+     *
+     * @return string[]
+     */
+    public static function get_objectid_mapping() {
         return ['db' => 'customcert_elements', 'restore' => 'customcert_elements'];
     }
 
-    #[\Override]
+    /**
+     * {@inheritdoc}
+     *
+     * @return bool
+     */
     public static function get_other_mapping() {
         // No need to map.
         return false;

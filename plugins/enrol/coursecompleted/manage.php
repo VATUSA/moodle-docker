@@ -23,19 +23,17 @@
  * @license   http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-require_once(__DIR__ . "/../../config.php");
+require_once("../../config.php");
 require_once($CFG->dirroot . '/enrol/coursecompleted/classes/plugin.php');
 global $DB, $OUTPUT, $PAGE;
 
 $enrolid = required_param('enrolid', PARAM_INT);
-$action = optional_param('action', '', PARAM_ALPHA);
+$action = optional_param('action', '', PARAM_RAW);
 
-$instance = $DB->get_record('enrol', ['id' => $enrolid, 'enrol' => 'coursecompleted'], '*', MUST_EXIST);
-$course = get_course($instance->courseid);
-$context = \context_course::instance($course->id, MUST_EXIST);
-
-require_login($course);
-
+if ($instance = $DB->get_record('enrol', ['id' => $enrolid, 'enrol' => 'coursecompleted'], '*', MUST_EXIST)) {
+    $course = get_course($instance->courseid);
+    $context = \context_course::instance($course->id, MUST_EXIST);
+}
 $canenrol = has_capability('enrol/coursecompleted:enrolpast', $context);
 $canunenrol = has_capability('enrol/coursecompleted:unenrol', $context);
 
@@ -43,6 +41,7 @@ if (!$canenrol && !$canunenrol) {
     // No need to invent new error strings here...
     require_capability('enrol/manual:enrol', $context);
 }
+require_login($course);
 
 $enrol = enrol_get_plugin('coursecompleted');
 $instancename = $enrol->get_instance_name($instance);
@@ -72,7 +71,6 @@ if ($enrolid > 0) {
                 }
             }
         }
-
         echo $br . $br . get_string('usersenrolled', 'enrol_coursecompleted', count($candidates));
         $url = new \moodle_url('/enrol/instances.php', ['id' => $course->id]);
         echo $br . $br . $OUTPUT->continue_button($url);
@@ -83,12 +81,11 @@ if ($enrolid > 0) {
             if (!isset($current[$candidate])) {
                 $user = \core_user::get_user($candidate);
                 if (!empty($user) && !$user->deleted) {
-                    $allusers[$candidate] = s(fullname($user));
+                    $allusers[$candidate] = fullname($user);
                 }
             }
         }
-
-        if ($allusers !== []) {
+        if (count($allusers) > 0) {
             $link = new \moodle_url($PAGE->url, ['enrolid' => $enrolid, 'action' => 'enrol', 'sesskey' => sesskey()]);
             echo $OUTPUT->confirm(
                 implode(', ', $allusers),
@@ -100,5 +97,4 @@ if ($enrolid > 0) {
         }
     }
 }
-
 echo $OUTPUT->footer();

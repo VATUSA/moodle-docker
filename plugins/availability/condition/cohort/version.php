@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'availability_cohort';
-$plugin->version = 2026100502;
-$plugin->release = 'v5.3-r3';
-$plugin->requires = 2026100500;
-$plugin->supported = [503, 503];
+$plugin->version = 2024100706;
+$plugin->release = 'v4.5-r6';
+$plugin->requires = 2024100700;
+$plugin->supported = [405, 405];
 $plugin->maturity = MATURITY_STABLE;

@@ -40,59 +40,23 @@ use stdClass;
  */
 class frontend extends \core_availability\frontend {
     /**
-     * Decides whether this plugin should be available in a given course.
+     * Decides whether this plugin should be available in a given course. The
+     * plugin can do this depending on course or system settings.
      *
      * @param stdClass $course Course object
      * @param cm_info|null $cm Course-module currently being edited (null if none)
      * @param section_info|null $section Section currently being edited (null if Course object)
      * @return bool True if there are completion criteria
-    [] */
+     */
     protected function allow_add($course, ?cm_info $cm = null, ?section_info $section = null) {
-        global $DB, $USER;
-
-        if (is_siteadmin()) {
-            return true;
-        }
-
-        $courses = enrol_get_users_courses($USER->id, true, 'id, enablecompletion');
-        $ids = array_keys(array_filter($courses, fn($c) => $c->enablecompletion == 1));
-        foreach ($ids as $courseid) {
-            if ($DB->record_exists('course_completion_criteria', ['course' => $courseid])) {
-                return true;
+        $return = false;
+        if ($course->enablecompletion == 1) {
+            $completioninfo = new \completion_info($course);
+            if (count($completioninfo->get_criteria()) > 0) {
+                $return = true;
             }
+            unset($completioninfo);
         }
-        return false;
-    }
-
-    /**
-     * Get JavaScript initialization parameters.
-     *
-     * @param stdClass $currentcourse The course object.
-     * @param cm_info|null $cm The course module info.
-     * @param section_info|null $section The section info.
-     * @return array The JavaScript initialization parameters.
-     */
-    protected function get_javascript_init_params($currentcourse, ?cm_info $cm = null, ?section_info $section = null) {
-        global $DB;
-        $courses = get_courses();
-        $withcriteria = $DB->get_fieldset_select('course_completion_criteria', 'DISTINCT course', '');
-        $withcriteria = array_flip($withcriteria);
-        $arr = [['id' => 0, 'name' => get_string('currentcourse')]];
-        foreach ($courses as $course) {
-            if (isset($withcriteria[$course->id]) && $course->id !== $currentcourse->id) {
-                $arr[] = ['id' => $course->id, 'name' => format_string($course->shortname)];
-            }
-        }
-
-        return [$arr];
-    }
-
-    /**
-     * Gets a list of string identifiers
-     *
-     * @return array Array of required string identifiers
-     */
-    protected function get_javascript_strings() {
-        return ['title', 'select'];
+        return $return;
     }
 }

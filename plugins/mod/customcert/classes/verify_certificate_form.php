@@ -24,8 +24,6 @@
 
 namespace mod_customcert;
 
-use moodleform;
-
 defined('MOODLE_INTERNAL') || die('Direct access to this script is forbidden.');
 
 require_once($CFG->libdir . '/formslib.php');
@@ -37,8 +35,10 @@ require_once($CFG->libdir . '/formslib.php');
  * @copyright  2017 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class verify_certificate_form extends moodleform {
-    #[\Override]
+class verify_certificate_form extends \moodleform {
+    /**
+     * Form definition.
+     */
     public function definition() {
         $mform =& $this->_form;
 
@@ -48,7 +48,13 @@ class verify_certificate_form extends moodleform {
         $mform->addElement('submit', 'verify', get_string('verify', 'customcert'));
     }
 
-    #[\Override]
+    /**
+     * Validation.
+     *
+     * @param array $data
+     * @param array $files
+     * @return array the errors that were found
+     */
     public function validation($data, $files) {
         $errors = [];
 

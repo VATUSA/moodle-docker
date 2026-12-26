@@ -16,18 +16,6 @@ Course completed enrolment handles the enrolment of users upon completion of a c
 * When you want to enrol all users only after a particular date, configure this date as part of the course completion.
 * When you want that this plugin only works for a limited period, configure enrolment start and end date. Before and after this date, this plugin will do nothing.
 * Now you can also enrol a user in the future (the welcome message will also be sent only the moment the user is enrolled).
-* You can optionally restrict the automatic enrolment to members of selected groups in the completed course (see "Group filter" below).
-
-## Group filter
-
-By default every user who completes the source course is enrolled. With the **Restrict to groups** setting on the enrolment instance you can limit this to users who belong to at least one of the selected groups **in the completed (source) course**.
-
-* The group list is loaded from the source course you choose in the instance; pick the completed course first.
-* Leave it empty to keep the default behaviour (enrol everyone who completes the course).
-* This is a filter on *who* gets enrolled — it does not create groups or assign users to groups. Group carry-over into the target course is a separate, existing setting (a user in a group in the source course joins the group with the same name in the target course).
-* On the enrolment page a student only sees the "you will be enrolled on completion" message when they actually pass the filter. Only the viewing user's own group membership is checked, so hidden groups of other users are never revealed.
-
-Note: enrolment still happens **on course completion**, exactly as without the filter. The filter only decides whether that completion results in an enrolment — it does not change what Moodle counts as course completion.
 
 ## Warning
 
@@ -36,12 +24,16 @@ As long as the latter do not reward plugin developers, you can use this plugin o
 
 ## Course completion
 
-Check the global documentation about course completion: https://docs.moodle.org/en/Course_completion
+Check the global documentation about course completion: https://docs.moodle.org/404/en/Course_completion
 
 ## Installation:
 
  1. Unpack the zip file into the enrol/ directory. A new directory will be created called coursecompleted.
  2. Go to Site administration > Notifications to complete the plugin installation.
+
+## Requirements
+
+This plugin requires Moodle 4.4+
 
 ## Troubleshooting
 
@@ -91,14 +83,12 @@ Stable
 ## Status
 
 [![Build Status](https://github.com/ewallah/moodle-enrol_coursecompleted/workflows/Tests/badge.svg)](https://github.com/ewallah/moodle-enrol_coursecompleted/actions)
-[![Coverage Status](https://coveralls.io/repos/github/ewallah/moodle-enrol_coursecompleted/badge.svg?branch=main)](https://coveralls.io/github/ewallah/moodle-enrol_coursecompleted?branch=main)
-![Mutation score](https://badgen.net/badge/Mutation%20Score%20Indicator/83)
-[![MDL Shield](https://img.shields.io/endpoint?url=https%3A%2F%2Fmdlshield.com%2Fapi%2Fbadge%2Fenrol_coursecompleted)](https://mdlshield.com/plugins/enrol_coursecompleted)
-[:heart: Sponsor](https://wise.com/pay/r/qF5gfXj8Si7pYcg)
+[![Coverage Status](https://coveralls.io/repos/github/ewallah/moodle-enrol_coursecompleted/badge.svg?branch=MOODLE_404_STABLE)](https://coveralls.io/github/ewallah/moodle-enrol_coursecompleted?branch=MOODLE_404_STABLE)
+![Mutation score](https://badgen.net/badge/Mutation%20Score%20Indicator/88)
 
 ## Copyright
 
-[eWallah.net](https://www.eWallah.net)
+eWallah.net
 
 This program is free software: you can redistribute it and/or modify it under
 the terms of the GNU General Public License as published by the Free Software

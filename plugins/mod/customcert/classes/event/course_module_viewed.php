@@ -32,18 +32,28 @@ namespace mod_customcert\event;
  * @license   http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class course_module_viewed extends \core\event\course_module_viewed {
-    #[\Override]
-    protected function init(): void {
+    /**
+     * Initialises the event.
+     */
+    protected function init() {
         $this->data['objecttable'] = 'customcert';
         parent::init();
     }
 
-    #[\Override]
-    public static function get_objectid_mapping(): array {
+    /**
+     * {@inheritdoc}
+     *
+     * @return string[]
+     */
+    public static function get_objectid_mapping() {
         return ['db' => 'customcert', 'restore' => 'customcert'];
     }
 
-    #[\Override]
+    /**
+     * {@inheritdoc}
+     *
+     * @return bool
+     */
     public static function get_other_mapping() {
         // No need to map.
         return false;

@@ -18,11 +18,9 @@
  * Activity custom completion class for mod_customcert.
  *
  * @package    mod_customcert
- * @copyright  2026 Vadym Nersesov
+ * @copyright  2026 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-
-declare(strict_types=1);
 
 namespace mod_customcert\completion;
 
@@ -35,11 +33,16 @@ use core_completion\activity_custom_completion;
  * certificate has been emailed to the student.
  *
  * @package    mod_customcert
- * @copyright  2026 Vadym Nersesov
+ * @copyright  2026 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class custom_completion extends activity_custom_completion {
-    #[\Override]
+    /**
+     * Fetches the completion state for a given completion rule.
+     *
+     * @param string $rule The completion rule.
+     * @return int The completion state (COMPLETION_COMPLETE or COMPLETION_INCOMPLETE).
+     */
     public function get_state(string $rule): int {
         global $DB;
 
@@ -69,19 +72,31 @@ class custom_completion extends activity_custom_completion {
         return COMPLETION_INCOMPLETE;
     }
 
-    #[\Override]
+    /**
+     * Fetch the list of custom completion rules that this module defines.
+     *
+     * @return array
+     */
     public static function get_defined_custom_rules(): array {
         return ['completionemailed'];
     }
 
-    #[\Override]
+    /**
+     * Returns an associative array of the descriptions of the custom completion rules.
+     *
+     * @return array
+     */
     public function get_custom_rule_descriptions(): array {
         return [
             'completionemailed' => get_string('completionemailed', 'customcert'),
         ];
     }
 
-    #[\Override]
+    /**
+     * Returns an array of all completion rules, in the order they should be displayed to users.
+     *
+     * @return array
+     */
     public function get_sort_order(): array {
         return [
             'completionview',

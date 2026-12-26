@@ -33,7 +33,7 @@ $addons = [
                     'class' => 'core-course-module-customcert-handler',
                 ],
                 'delegate' => 'CoreCourseModuleDelegate', // Delegate (where to display the link to the plugin).
-                'method' => 'mobile_view_activity', // Main function in mod_customcert\output\mobile.
+                'method' => 'mobile_view_activity', // Main function in \mod_customcert\output\mobile.
                 'styles' => [
                     'url' => '/mod/customcert/mobile/styles.css',
                     'version' => 1,
@@ -43,7 +43,7 @@ $addons = [
         'lang' => [ // Language strings that are used in all the handlers.
             ['deleteissueconfirm', 'customcert'],
             ['getcustomcert', 'customcert'],
-            ['listofissuedcertificates', 'customcert'],
+            ['listofissues', 'customcert'],
             ['nothingtodisplay', 'moodle'],
             ['notissued', 'customcert'],
             ['pluginname', 'customcert'],

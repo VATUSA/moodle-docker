@@ -26,8 +26,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'availability_coursecompleted';
+$plugin->requires = 2023100900;
 $plugin->maturity = MATURITY_STABLE;
-$plugin->release = 'v5.5.4';
-$plugin->version = 2026111400;
-$plugin->requires = 2026042000;
-$plugin->supported = [502, 503];
+$plugin->supported = [403, 405];
+$plugin->release = 'v4.4.2';
+$plugin->version = 2024100700;

@@ -18,12 +18,10 @@ namespace mod_customcert;
 
 use advanced_testcase;
 use context_course;
-use core_external\external_api;
 use customcertelement_gradeitemname\element as gradeitemname_element;
 use customcertelement_userfield\element as userfield_element;
 use grade_item;
 use invalid_parameter_exception;
-use mod_customcert\service\element_factory;
 use ReflectionMethod;
 use stdClass;
 
@@ -35,13 +33,6 @@ use stdClass;
  * @copyright  2026 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\external::class, 'save_element')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\external::class, 'get_form_submission')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\customcertelement_userfield\element::class, 'get_user_field_value')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_grade_item_info')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_mod_grade_info')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\customcertelement_gradeitemname\element::class, 'get_grade_item_name')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\customcertelement_image\element::class, 'normalise_data')]
 final class save_element_security_test extends advanced_testcase {
     /** @var stdClass Course the teacher can manage. */
     private stdClass $coursea;
@@ -61,7 +52,6 @@ final class save_element_security_test extends advanced_testcase {
     /**
      * Create two courses, a teacher in course A and a certificate with one page in course A.
      */
-    #[\Override]
     protected function setUp(): void {
         global $DB;
 
@@ -91,10 +81,10 @@ final class save_element_security_test extends advanced_testcase {
      * Insert an element into the course A certificate.
      *
      * @param string $type Element type.
-     * @param array $data Stored payload.
+     * @param array|string $data Stored payload (JSON-encoded unless a plain string).
      * @return stdClass
      */
-    private function create_element(string $type, array $data = []): stdClass {
+    private function create_element(string $type, $data = ''): stdClass {
         global $DB;
 
         $element = (object)[
@@ -105,7 +95,7 @@ final class save_element_security_test extends advanced_testcase {
             'posy' => 10,
             'refpoint' => 1,
             'alignment' => 'L',
-            'data' => json_encode($data),
+            'data' => is_array($data) ? json_encode($data) : $data,
             'sequence' => 1,
             'timecreated' => time(),
             'timemodified' => time(),
@@ -120,9 +110,9 @@ final class save_element_security_test extends advanced_testcase {
      *
      * @param stdClass $element The element.
      * @param array $values Map of field name to value.
-     * @return array|null Payload, or null if the request was rejected.
+     * @return array|string|null Stored data (decoded when JSON), or null if the request was rejected.
      */
-    private function save(stdClass $element, array $values): ?array {
+    private function save(stdClass $element, array $values) {
         global $DB;
 
         $submitted = [];
@@ -130,13 +120,15 @@ final class save_element_security_test extends advanced_testcase {
             $submitted[] = ['name' => $name, 'value' => (string)$value];
         }
         try {
-            $result = external::save_element($this->templateid, $element->id, $submitted);
-            external_api::clean_returnvalue(external::save_element_returns(), $result);
+            external::save_element($this->templateid, $element->id, $submitted);
         } catch (invalid_parameter_exception $e) {
             return null;
         }
 
-        return json_decode($DB->get_field('customcert_elements', 'data', ['id' => $element->id]), true);
+        $stored = $DB->get_field('customcert_elements', 'data', ['id' => $element->id]);
+        $decoded = json_decode($stored, true);
+
+        return is_array($decoded) ? $decoded : $stored;
     }
 
     /**
@@ -164,41 +156,46 @@ final class save_element_security_test extends advanced_testcase {
 
     /**
      * An arbitrary user table field must not be saved.
+     *
+     * @covers \mod_customcert\external::save_element
      */
     public function test_save_element_rejects_sensitive_userfield(): void {
-        $element = $this->create_element('userfield', ['userfield' => 'email']);
+        $element = $this->create_element('userfield', 'email');
 
-        $payload = $this->save($element, ['userfield' => 'password']);
+        $stored = $this->save($element, ['userfield' => 'password']);
 
-        $this->assertNotSame('password', $payload['userfield'] ?? null);
+        $this->assertNotSame('password', $stored);
+        $this->assertSame('email', $element->data);
     }
 
     /**
      * A field offered by the form still saves.
+     *
+     * @covers \mod_customcert\external::save_element
      */
     public function test_save_element_saves_valid_userfield(): void {
-        $element = $this->create_element('userfield', ['userfield' => 'email']);
+        $element = $this->create_element('userfield', 'email');
 
-        $payload = $this->save($element, ['userfield' => 'city']);
-
-        $this->assertSame('city', $payload['userfield']);
+        $this->assertSame('city', $this->save($element, ['userfield' => 'city']));
     }
 
     /**
      * Stored values outside the allowed core fields are never read from the user record.
+     *
+     * @covers \customcertelement_userfield\element::get_user_field_value
      */
     public function test_userfield_render_ignores_non_allowed_field(): void {
-        $element = $this->create_element('userfield', ['userfield' => 'password']);
+        $element = $this->create_element('userfield', 'password');
         $student = $this->getDataGenerator()->create_user(['password' => 'Secret-1234!', 'city' => 'Perth']);
         $student = \core_user::get_user($student->id);
 
-        $instance = element_factory::build_with_defaults()->create_from_record($element);
+        $instance = \mod_customcert\element_factory::get_element_instance($element);
         $this->assertInstanceOf(userfield_element::class, $instance);
         $method = new ReflectionMethod($instance, 'get_user_field_value');
         $this->assertSame('', $method->invoke($instance, $student, false));
 
-        $element = $this->create_element('userfield', ['userfield' => 'city']);
-        $instance = element_factory::build_with_defaults()->create_from_record($element);
+        $element = $this->create_element('userfield', 'city');
+        $instance = \mod_customcert\element_factory::get_element_instance($element);
         $this->assertSame('Perth', $method->invoke($instance, $student, false));
     }
 
@@ -233,29 +230,29 @@ final class save_element_security_test extends advanced_testcase {
     /**
      * Grade, date and grade item name elements must not accept other courses' items.
      *
+     * @dataProvider grade_element_provider
+     * @covers \mod_customcert\external::save_element
      * @param string $type Element type.
      * @param string $field The select field holding the grade item.
      * @param array $extra Other required values.
      */
-    #[\PHPUnit\Framework\Attributes\DataProvider('grade_element_provider')]
     public function test_save_element_rejects_foreign_grade_items(string $type, string $field, array $extra): void {
         [$foreigncmid] = $this->create_graded_module($this->courseb);
         [$localcmid] = $this->create_graded_module($this->coursea);
         $localitem = $this->create_manual_item($this->coursea);
         $foreignitem = $this->create_manual_item($this->courseb);
-        $element = $this->create_element($type, [$field => (string)$localcmid] + $extra);
+        $element = $this->create_element($type, $extra ? [$field => (string)$localcmid] + $extra : (string)$localcmid);
 
         foreach (['gradeitem:' . $foreignitem->id, (string)$foreigncmid] as $foreign) {
-            $payload = $this->save($element, [$field => $foreign] + $extra);
-            $this->assertNotSame($foreign, $payload[$field] ?? null);
+            $stored = $this->save($element, [$field => $foreign] + $extra);
+            $this->assertNotSame($foreign, is_array($stored) ? $stored[$field] : $stored);
         }
 
         // Valid values from the current course still save.
-        $this->assertSame((string)$localcmid, $this->save($element, [$field => $localcmid] + $extra)[$field]);
-        $this->assertSame(
-            'gradeitem:' . $localitem->id,
-            $this->save($element, [$field => 'gradeitem:' . $localitem->id] + $extra)[$field]
-        );
+        foreach ([(string)$localcmid, 'gradeitem:' . $localitem->id] as $local) {
+            $stored = $this->save($element, [$field => $local] + $extra);
+            $this->assertSame($local, is_array($stored) ? $stored[$field] : $stored);
+        }
     }
 
     /**
@@ -273,6 +270,9 @@ final class save_element_security_test extends advanced_testcase {
 
     /**
      * Grade lookups must be restricted to the certificate's course.
+     *
+     * @covers \mod_customcert\element_helper::get_grade_item_info
+     * @covers \mod_customcert\element_helper::get_mod_grade_info
      */
     public function test_grade_helpers_restrict_to_course(): void {
         $student = $this->getDataGenerator()->create_and_enrol($this->courseb, 'student');
@@ -296,6 +296,8 @@ final class save_element_security_test extends advanced_testcase {
 
     /**
      * A stored cross-course reference does not resolve to a grade item name.
+     *
+     * @covers \customcertelement_gradeitemname\element::get_grade_item_name
      */
     public function test_gradeitemname_render_restricted_to_course(): void {
         [$foreigncmid] = $this->create_graded_module($this->courseb);
@@ -304,22 +306,25 @@ final class save_element_security_test extends advanced_testcase {
         $method = new ReflectionMethod(gradeitemname_element::class, 'get_grade_item_name');
 
         foreach (['gradeitem:' . $foreignitem->id, (string)$foreigncmid] as $reference) {
-            $instance = element_factory::build_with_defaults()
-                ->create_from_record($this->create_element('gradeitemname', ['gradeitem' => $reference]));
+            $instance = \mod_customcert\element_factory::get_element_instance(
+                $this->create_element('gradeitemname', $reference)
+            );
             $this->assertSame('', $method->invoke($instance));
         }
 
-        $instance = element_factory::build_with_defaults()
-            ->create_from_record($this->create_element('gradeitemname', ['gradeitem' => (string)$localcmid]));
+        $instance = \mod_customcert\element_factory::get_element_instance(
+            $this->create_element('gradeitemname', (string)$localcmid)
+        );
         $this->assertNotSame('', $method->invoke($instance));
     }
 
     /**
      * Image, background image and digital signature elements must not accept other courses' files.
      *
+     * @dataProvider file_element_provider
+     * @covers \mod_customcert\external::save_element
      * @param string $type Element type.
      */
-    #[\PHPUnit\Framework\Attributes\DataProvider('file_element_provider')]
     public function test_save_element_rejects_foreign_image_file(string $type): void {
         $foreign = $this->create_file($this->courseb, 'image', 'foreign.png');
         $local = $this->create_file($this->coursea, 'image', 'local.png');
@@ -327,11 +332,11 @@ final class save_element_security_test extends advanced_testcase {
 
         $payload = $this->save($element, ['fileid' => $foreign]);
         $this->assertNotSame('foreign.png', $payload['filename'] ?? null);
-        $this->assertNotSame(context_course::instance($this->courseb->id)->id, $payload['contextid'] ?? null);
+        $this->assertNotEquals(context_course::instance($this->courseb->id)->id, $payload['contextid'] ?? null);
 
         $payload = $this->save($element, ['fileid' => $local]);
         $this->assertSame('local.png', $payload['filename']);
-        $this->assertSame(context_course::instance($this->coursea->id)->id, $payload['contextid']);
+        $this->assertEquals(context_course::instance($this->coursea->id)->id, $payload['contextid']);
     }
 
     /**
@@ -349,15 +354,20 @@ final class save_element_security_test extends advanced_testcase {
 
     /**
      * Editing a signature preserves its password unless a replacement is submitted.
+     *
+     * @covers \mod_customcert\external::save_element
      */
     public function test_save_element_preserves_signature_password(): void {
         $password = \core\encryption::encrypt('original_secret');
         $element = $this->create_element('digitalsignature', [
+            'signaturename' => 'Original signer',
             'signaturepassword' => $password,
+            'signaturelocation' => 'Original location',
             'signaturereason' => 'Original reason',
+            'signaturecontactinfo' => 'signer@example.com',
         ]);
 
-        // Omitted password: the password and the omitted ordinary field survive repeated saves.
+        // Omitted password: the password and the omitted ordinary fields survive repeated saves.
         for ($i = 1; $i <= 3; $i++) {
             $payload = $this->save($element, ['signaturename' => 'Signer ' . $i]);
             $this->assertSame('Signer ' . $i, $payload['signaturename']);
@@ -381,7 +391,9 @@ final class save_element_security_test extends advanced_testcase {
     }
 
     /**
-     * A new signature element without a password stores none and inherits nothing.
+     * A signature element without a stored password stores none and inherits nothing.
+     *
+     * @covers \mod_customcert\external::save_element
      */
     public function test_save_element_without_stored_signature_password(): void {
         $element = $this->create_element('digitalsignature');
@@ -394,20 +406,55 @@ final class save_element_security_test extends advanced_testcase {
     }
 
     /**
-     * Stored values of password inputs are not replayed into the synthetic submission.
+     * Password inputs are discovered from the form and stored values for them are not replayed.
+     *
+     * @covers \mod_customcert\edit_element_form::get_password_field_names
+     * @covers \mod_customcert\external::get_form_submission
      */
-    public function test_form_submission_skips_excluded_fields(): void {
-        $element = $this->create_element('text', ['secret' => 'ciphertext', 'plain' => 'visible']);
+    public function test_form_submission_skips_password_fields(): void {
+        $element = $this->create_element('digitalsignature', ['signaturepassword' => 'ciphertext', 'signaturename' => 'Signer']);
+
+        $form = new edit_element_form(null, ['element' => $element]);
+        $passwordfields = $form->get_password_field_names();
+        $this->assertSame(['signaturepassword'], $passwordfields);
 
         $method = new ReflectionMethod(external::class, 'get_form_submission');
-        $submission = $method->invoke(null, $element, ['secret']);
+        $submission = $method->invoke(null, $element, $passwordfields);
+        $this->assertArrayNotHasKey('signaturepassword', $submission);
+        $this->assertSame('Signer', $submission['signaturename']);
+    }
 
-        $this->assertArrayNotHasKey('secret', $submission);
-        $this->assertSame('visible', $submission['plain']);
+    /**
+     * Mirrors edit_element.php: the element used to save carries the stored payload, not just the
+     * submitted fields, so a blank signing password is preserved.
+     *
+     * @covers \customcertelement_digitalsignature\element::save_unique_data
+     */
+    public function test_edit_page_element_preserves_signature_password(): void {
+        $stored = \core\encryption::encrypt('original_secret');
+        $element = $this->create_element('digitalsignature', ['signaturepassword' => $stored]);
+
+        $submit = function (array $fields) use ($element): array {
+            $data = (object)($fields + [
+                'name' => 'E', 'id' => $element->id, 'element' => $element->element,
+                'signaturename' => '', 'signaturelocation' => '', 'signaturereason' => '', 'signaturecontactinfo' => '',
+            ]);
+            $record = clone $data;
+            $record->data = $element->data;
+            $instance = element_factory::get_element_instance($record);
+            return json_decode($instance->save_unique_data($data), true);
+        };
+
+        $this->assertSame($stored, $submit([])['signaturepassword']);
+        $this->assertSame($stored, $submit(['signaturepassword' => ''])['signaturepassword']);
+        $replacement = $submit(['signaturepassword' => '0'])['signaturepassword'];
+        $this->assertSame('0', \core\encryption::decrypt($replacement));
     }
 
     /**
      * Digital signature certificates from other courses must not be selectable.
+     *
+     * @covers \mod_customcert\external::save_element
      */
     public function test_save_element_rejects_foreign_signature_file(): void {
         $foreign = $this->create_file($this->courseb, 'signature', 'foreign.p12');
@@ -423,28 +470,32 @@ final class save_element_security_test extends advanced_testcase {
 
     /**
      * Element normalisation ignores file ids that the form would not offer.
+     *
+     * @covers \customcertelement_image\element::save_unique_data
      */
     public function test_image_normalise_data_ignores_foreign_file(): void {
         global $COURSE;
 
         $COURSE = $this->coursea;
         $foreign = $this->create_file($this->courseb, 'image', 'foreign.png');
-        $instance = element_factory::build_with_defaults()->create_from_record($this->create_element('image'));
+        $instance = \mod_customcert\element_factory::get_element_instance($this->create_element('image'));
 
-        $payload = $instance->normalise_data((object)['fileid' => $foreign]);
+        $payload = json_decode($instance->save_unique_data((object)['fileid' => $foreign]), true);
 
         $this->assertArrayNotHasKey('filename', $payload);
     }
 
     /**
      * Ownership and capability checks still apply.
+     *
+     * @covers \mod_customcert\external::save_element
      */
     public function test_save_element_still_requires_template_ownership(): void {
         global $DB;
 
         $customcertb = $this->getDataGenerator()->create_module('customcert', ['course' => $this->courseb->id]);
         $templateidb = (int)$DB->get_field('customcert', 'templateid', ['id' => $customcertb->id], MUST_EXIST);
-        $element = $this->create_element('userfield', ['userfield' => 'email']);
+        $element = $this->create_element('userfield', 'email');
 
         $this->expectException(\moodle_exception::class);
         external::save_element($templateidb, $element->id, [['name' => 'userfield', 'value' => 'city']]);

@@ -29,10 +29,6 @@ use context_module;
 use core_external\external_api;
 use stdClass;
 use advanced_testcase;
-use mod_customcert\service\certificate_issue_service;
-use mod_customcert\service\template_service;
-use context_system;
-use moodle_exception;
 
 /**
  * Unit tests for the webservices.
@@ -42,13 +38,10 @@ use moodle_exception;
  * @copyright  2018 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-#[\PHPUnit\Framework\Attributes\CoversFunction('mod_customcert_output_fragment_editelement')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\external::class, 'save_element')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\external::class, 'get_element_html')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\external::class, 'list_issues')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\external::class, 'delete_issue')]
 final class external_test extends advanced_testcase {
-    #[\Override]
+    /**
+     * Test set up.
+     */
     public function setUp(): void {
         $this->resetAfterTest();
 
@@ -56,477 +49,9 @@ final class external_test extends advanced_testcase {
     }
 
     /**
-     * Test that save_element persists element data via normalise_data().
-     */
-    public function test_save_element_saves_text_value(): void {
-        global $DB;
-
-        $this->setAdminUser();
-
-        // Create a minimal template + page in system context.
-        $template = (object) [
-            'name' => 'WS Save Template',
-            'contextid' => context_system::instance()->id,
-            'timecreated' => time(),
-            'timemodified' => time(),
-        ];
-        $template->id = (int)$DB->insert_record('customcert_templates', $template, true);
-
-        $page = (object) [
-            'templateid' => $template->id,
-            'width' => 210,
-            'height' => 297,
-            'leftmargin' => 0,
-            'rightmargin' => 0,
-            'sequence' => 1,
-            'timecreated' => time(),
-            'timemodified' => time(),
-        ];
-        $page->id = (int)$DB->insert_record('customcert_pages', $page, true);
-
-        // Insert a text element.
-        $element = (object) [
-            'pageid' => $page->id,
-            'element' => 'text',
-            'name' => 'Text',
-            'posx' => 10,
-            'posy' => 20,
-            'refpoint' => 1,
-            'alignment' => 'L',
-            'data' => json_encode(['text' => 'old text']),
-            'sequence' => 1,
-            'timecreated' => time(),
-            'timemodified' => time(),
-        ];
-        $element->id = (int)$DB->insert_record('customcert_elements', $element, true);
-
-        // Submit a new text value via the field that normalise_data() reads.
-        $values = [
-            ['name' => 'text', 'value' => 'new text'],
-        ];
-
-        $result = external::save_element($template->id, $element->id, $values);
-        // Simulate WS return value cleaning.
-        $cleaned = external_api::clean_returnvalue(external::save_element_returns(), $result);
-        $this->assertIsArray($cleaned);
-        $this->assertSame((int)$element->id, (int)$cleaned['id']);
-        $this->assertArrayHasKey('posx', $cleaned);
-        $this->assertArrayHasKey('posy', $cleaned);
-        $this->assertArrayHasKey('width', $cleaned);
-        $this->assertArrayHasKey('refpoint', $cleaned);
-        $this->assertArrayHasKey('alignment', $cleaned);
-        $this->assertArrayHasKey('html', $cleaned);
-
-        // Verify the submitted value was normalised and saved.
-        $row = $DB->get_record('customcert_elements', ['id' => $element->id], '*', MUST_EXIST);
-        $this->assertIsString($row->data);
-        $decoded = json_decode($row->data, true);
-        $this->assertIsArray($decoded);
-        $this->assertSame('new text', $decoded['text'] ?? null, 'Submitted text value should be saved');
-    }
-
-    /**
-     * Legitimate layout fields (posx, posy, refpoint, alignment) sent alongside the
-     * element-specific payload must still be saved after the identity hardening fix.
-     */
-    public function test_save_element_saves_layout_fields(): void {
-        global $DB;
-
-        $this->setAdminUser();
-
-        $template = (object) [
-            'name' => 'WS Save Layout Template',
-            'contextid' => context_system::instance()->id,
-            'timecreated' => time(),
-            'timemodified' => time(),
-        ];
-        $template->id = (int)$DB->insert_record('customcert_templates', $template, true);
-
-        $page = (object) [
-            'templateid' => $template->id,
-            'width' => 210,
-            'height' => 297,
-            'leftmargin' => 0,
-            'rightmargin' => 0,
-            'sequence' => 1,
-            'timecreated' => time(),
-            'timemodified' => time(),
-        ];
-        $page->id = (int)$DB->insert_record('customcert_pages', $page, true);
-
-        $element = (object) [
-            'pageid' => $page->id,
-            'element' => 'text',
-            'name' => 'Text',
-            'posx' => 10,
-            'posy' => 20,
-            'refpoint' => 1,
-            'alignment' => 'L',
-            'data' => json_encode(['text' => 'old text']),
-            'sequence' => 1,
-            'timecreated' => time(),
-            'timemodified' => time(),
-        ];
-        $element->id = (int)$DB->insert_record('customcert_elements', $element, true);
-
-        set_config('showposxy', 1, 'customcert');
-
-        $values = [
-            ['name' => 'text', 'value' => 'new text'],
-            ['name' => 'posx', 'value' => '15'],
-            ['name' => 'posy', 'value' => '25'],
-            ['name' => 'refpoint', 'value' => '2'],
-            ['name' => 'alignment', 'value' => 'C'],
-        ];
-
-        $result = external::save_element($template->id, $element->id, $values);
-        $cleaned = external_api::clean_returnvalue(external::save_element_returns(), $result);
-        $this->assertSame(15, $cleaned['posx']);
-        $this->assertSame(25, $cleaned['posy']);
-        $this->assertSame(2, $cleaned['refpoint']);
-        $this->assertSame('C', $cleaned['alignment']);
-
-        $row = $DB->get_record('customcert_elements', ['id' => $element->id], '*', MUST_EXIST);
-        $this->assertSame(15, (int)$row->posx);
-        $this->assertSame(25, (int)$row->posy);
-        $this->assertSame(2, (int)$row->refpoint);
-        $this->assertSame('C', $row->alignment);
-    }
-
-    /**
-     * A teacher with mod/customcert:manage in Course A must not be able to overwrite
-     * an element belonging to Course B by supplying a foreign elementid.
-     */
-    public function test_save_element_rejects_foreign_elementid(): void {
-        global $DB;
-
-        // Set up Course A with a customcert and a teacher.
-        $coursea = $this->getDataGenerator()->create_course();
-        $courseb = $this->getDataGenerator()->create_course();
-
-        $teacher = $this->getDataGenerator()->create_user();
-        $this->getDataGenerator()->enrol_user($teacher->id, $coursea->id, 'editingteacher');
-
-        // Course A certificate — teacher has manage capability here.
-        $customcerta = $this->getDataGenerator()->create_module('customcert', ['course' => $coursea->id]);
-        $templateida = (int)$DB->get_field('customcert', 'templateid', ['id' => $customcerta->id], MUST_EXIST);
-
-        // Course B certificate — teacher has no access.
-        $customcertb = $this->getDataGenerator()->create_module('customcert', ['course' => $courseb->id]);
-        $templateidb = (int)$DB->get_field('customcert', 'templateid', ['id' => $customcertb->id], MUST_EXIST);
-
-        // Insert an element into Course B's template.
-        $pageb = (object)[
-            'templateid' => $templateidb,
-            'width' => 210, 'height' => 297,
-            'leftmargin' => 0, 'rightmargin' => 0,
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $pageb->id = (int)$DB->insert_record('customcert_pages', $pageb, true);
-
-        $elementb = (object)[
-            'pageid' => $pageb->id,
-            'element' => 'text',
-            'name' => 'Secret element',
-            'posx' => 0, 'posy' => 0,
-            'refpoint' => 0, 'alignment' => 'L',
-            'data' => json_encode(['text' => 'secret']),
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $elementb->id = (int)$DB->insert_record('customcert_elements', $elementb, true);
-
-        // Authenticate as the Course A teacher and attempt to overwrite Course B's element.
-        $this->setUser($teacher);
-
-        $this->expectException(moodle_exception::class);
-        external::save_element($templateida, $elementb->id, [
-            ['name' => 'name', 'value' => 'Modified by attacker'],
-        ]);
-    }
-
-    /**
-     * Create a Course A / Course B pair, each with a customcert template, page and element,
-     * plus an editing teacher enrolled only in Course A with no access to Course B.
-     *
-     * @return array{teacher: stdClass, templatea: int, elementa: stdClass, templateb: int, elementb: stdClass}
-     */
-    protected function create_two_template_scenario(): array {
-        global $DB;
-
-        $coursea = $this->getDataGenerator()->create_course();
-        $courseb = $this->getDataGenerator()->create_course();
-
-        $teacher = $this->getDataGenerator()->create_user();
-        $this->getDataGenerator()->enrol_user($teacher->id, $coursea->id, 'editingteacher');
-
-        // Course A certificate — teacher has manage capability here.
-        $customcerta = $this->getDataGenerator()->create_module('customcert', ['course' => $coursea->id]);
-        $templateida = (int)$DB->get_field('customcert', 'templateid', ['id' => $customcerta->id], MUST_EXIST);
-
-        $pagea = (object)[
-            'templateid' => $templateida,
-            'width' => 210, 'height' => 297,
-            'leftmargin' => 0, 'rightmargin' => 0,
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $pagea->id = (int)$DB->insert_record('customcert_pages', $pagea, true);
-
-        $elementa = (object)[
-            'pageid' => $pagea->id,
-            'element' => 'text',
-            'name' => 'Element A',
-            'posx' => 5, 'posy' => 5,
-            'refpoint' => 0, 'alignment' => 'L',
-            'data' => json_encode(['text' => 'element a text']),
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $elementa->id = (int)$DB->insert_record('customcert_elements', $elementa, true);
-
-        // Course B certificate — teacher has no access.
-        $customcertb = $this->getDataGenerator()->create_module('customcert', ['course' => $courseb->id]);
-        $templateidb = (int)$DB->get_field('customcert', 'templateid', ['id' => $customcertb->id], MUST_EXIST);
-
-        $pageb = (object)[
-            'templateid' => $templateidb,
-            'width' => 210, 'height' => 297,
-            'leftmargin' => 0, 'rightmargin' => 0,
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $pageb->id = (int)$DB->insert_record('customcert_pages', $pageb, true);
-
-        $elementb = (object)[
-            'pageid' => $pageb->id,
-            'element' => 'text',
-            'name' => 'Element B',
-            'posx' => 0, 'posy' => 0,
-            'refpoint' => 0, 'alignment' => 'L',
-            'data' => json_encode(['text' => 'secret']),
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $elementb->id = (int)$DB->insert_record('customcert_elements', $elementb, true);
-
-        return [
-            'teacher' => $teacher,
-            'templatea' => $templateida,
-            'elementa' => $elementa,
-            'templateb' => $templateidb,
-            'elementb' => $elementb,
-        ];
-    }
-
-    /**
-     * A teacher who is legitimately authorised to save Element A must not be able to
-     * redirect the persisted identity to Element B by supplying a mutated 'id' value.
-     */
-    public function test_save_element_rejects_id_mutation(): void {
-        global $DB;
-
-        $scenario = $this->create_two_template_scenario();
-        $this->setUser($scenario['teacher']);
-
-        $this->expectException(\invalid_parameter_exception::class);
-        try {
-            external::save_element($scenario['templatea'], $scenario['elementa']->id, [
-                ['name' => 'id', 'value' => (string)$scenario['elementb']->id],
-                ['name' => 'text', 'value' => 'attacker controlled'],
-            ]);
-        } finally {
-            // Neither element should have been modified.
-            $rowa = $DB->get_record('customcert_elements', ['id' => $scenario['elementa']->id], '*', MUST_EXIST);
-            $rowb = $DB->get_record('customcert_elements', ['id' => $scenario['elementb']->id], '*', MUST_EXIST);
-            $this->assertSame($scenario['elementa']->data, $rowa->data);
-            $this->assertSame($scenario['elementb']->data, $rowb->data);
-            $this->assertSame($scenario['elementb']->name, $rowb->name);
-        }
-    }
-
-    /**
-     * A teacher legitimately authorised to save Element A must not be able to move it
-     * onto Course B's page by supplying a mutated 'pageid' value.
-     */
-    public function test_save_element_rejects_pageid_mutation(): void {
-        global $DB;
-
-        $scenario = $this->create_two_template_scenario();
-        $this->setUser($scenario['teacher']);
-
-        $this->expectException(\invalid_parameter_exception::class);
-        try {
-            external::save_element($scenario['templatea'], $scenario['elementa']->id, [
-                ['name' => 'pageid', 'value' => (string)$scenario['elementb']->pageid],
-            ]);
-        } finally {
-            $rowa = $DB->get_record('customcert_elements', ['id' => $scenario['elementa']->id], '*', MUST_EXIST);
-            $rowb = $DB->get_record('customcert_elements', ['id' => $scenario['elementb']->id], '*', MUST_EXIST);
-            $this->assertSame((int)$scenario['elementa']->pageid, (int)$rowa->pageid);
-            $this->assertSame((int)$scenario['elementb']->pageid, (int)$rowb->pageid);
-        }
-    }
-
-    /**
-     * A teacher legitimately authorised to save Element A must not be able to change its
-     * stored element type by supplying a mutated 'element' value.
-     */
-    public function test_save_element_rejects_element_type_mutation(): void {
-        global $DB;
-
-        $scenario = $this->create_two_template_scenario();
-        $this->setUser($scenario['teacher']);
-
-        $this->expectException(\invalid_parameter_exception::class);
-        try {
-            external::save_element($scenario['templatea'], $scenario['elementa']->id, [
-                ['name' => 'element', 'value' => 'date'],
-            ]);
-        } finally {
-            $rowa = $DB->get_record('customcert_elements', ['id' => $scenario['elementa']->id], '*', MUST_EXIST);
-            $this->assertSame('text', $rowa->element);
-        }
-    }
-
-    /**
-     * Server-managed lifecycle fields must not be settable by the client.
-     *
-     * @param string $field
-     * @param string $value
-     */
-    #[\PHPUnit\Framework\Attributes\DataProvider('protected_lifecycle_field_provider')]
-    public function test_save_element_rejects_lifecycle_field_mutation(string $field, string $value): void {
-        global $DB;
-
-        $scenario = $this->create_two_template_scenario();
-        $this->setUser($scenario['teacher']);
-
-        $this->expectException(\invalid_parameter_exception::class);
-        try {
-            external::save_element($scenario['templatea'], $scenario['elementa']->id, [
-                ['name' => $field, 'value' => $value],
-            ]);
-        } finally {
-            $rowa = $DB->get_record('customcert_elements', ['id' => $scenario['elementa']->id], '*', MUST_EXIST);
-            $this->assertSame((string)$scenario['elementa']->{$field}, (string)$rowa->{$field});
-        }
-    }
-
-    /**
-     * Data provider for server-managed lifecycle fields.
-     *
-     * @return array
-     */
-    public static function protected_lifecycle_field_provider(): array {
-        return [
-            'sequence' => ['sequence', '999'],
-            'timecreated' => ['timecreated', '1'],
-            'timemodified' => ['timemodified', '1'],
-        ];
-    }
-
-    /**
-     * A teacher with mod/customcert:manage in Course A must not be able to read
-     * an element belonging to Course B via get_element_html.
-     */
-    public function test_get_element_html_rejects_foreign_elementid(): void {
-        global $DB;
-
-        $coursea = $this->getDataGenerator()->create_course();
-        $courseb = $this->getDataGenerator()->create_course();
-
-        $teacher = $this->getDataGenerator()->create_user();
-        $this->getDataGenerator()->enrol_user($teacher->id, $coursea->id, 'editingteacher');
-
-        $customcerta = $this->getDataGenerator()->create_module('customcert', ['course' => $coursea->id]);
-        $templateida = (int)$DB->get_field('customcert', 'templateid', ['id' => $customcerta->id], MUST_EXIST);
-
-        $customcertb = $this->getDataGenerator()->create_module('customcert', ['course' => $courseb->id]);
-        $templateidb = (int)$DB->get_field('customcert', 'templateid', ['id' => $customcertb->id], MUST_EXIST);
-
-        $pageb = (object)[
-            'templateid' => $templateidb,
-            'width' => 210, 'height' => 297,
-            'leftmargin' => 0, 'rightmargin' => 0,
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $pageb->id = (int)$DB->insert_record('customcert_pages', $pageb, true);
-
-        $elementb = (object)[
-            'pageid' => $pageb->id,
-            'element' => 'text',
-            'name' => 'Confidential',
-            'posx' => 0, 'posy' => 0,
-            'refpoint' => 0, 'alignment' => 'L',
-            'data' => json_encode(['text' => 'confidential text']),
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $elementb->id = (int)$DB->insert_record('customcert_elements', $elementb, true);
-
-        $this->setUser($teacher);
-
-        $this->expectException(moodle_exception::class);
-        external::get_element_html($templateida, $elementb->id);
-    }
-
-    /**
-     * A teacher with mod/customcert:manage in Course A must not be able to read
-     * an element belonging to Course B via the editelement fragment callback.
-     */
-    public function test_editelement_fragment_rejects_foreign_elementid(): void {
-        global $DB;
-
-        $coursea = $this->getDataGenerator()->create_course();
-        $courseb = $this->getDataGenerator()->create_course();
-
-        $teacher = $this->getDataGenerator()->create_user();
-        $this->getDataGenerator()->enrol_user($teacher->id, $coursea->id, 'editingteacher');
-
-        $customcerta = $this->getDataGenerator()->create_module('customcert', ['course' => $coursea->id]);
-        $cma = get_coursemodule_from_instance('customcert', $customcerta->id, $coursea->id, false, MUST_EXIST);
-        $contexta = context_module::instance($cma->id);
-
-        $customcertb = $this->getDataGenerator()->create_module('customcert', ['course' => $courseb->id]);
-        $templateidb = (int)$DB->get_field('customcert', 'templateid', ['id' => $customcertb->id], MUST_EXIST);
-
-        $pageb = (object)[
-            'templateid' => $templateidb,
-            'width' => 210, 'height' => 297,
-            'leftmargin' => 0, 'rightmargin' => 0,
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $pageb->id = (int)$DB->insert_record('customcert_pages', $pageb, true);
-
-        $elementb = (object)[
-            'pageid' => $pageb->id,
-            'element' => 'text',
-            'name' => 'Confidential',
-            'posx' => 0, 'posy' => 0,
-            'refpoint' => 0, 'alignment' => 'L',
-            'data' => json_encode(['text' => 'confidential text']),
-            'sequence' => 1,
-            'timecreated' => time(), 'timemodified' => time(),
-        ];
-        $elementb->id = (int)$DB->insert_record('customcert_elements', $elementb, true);
-
-        $this->setUser($teacher);
-
-        // The fragment callback receives the already-validated context (Course A's module context).
-        // Supplying Course B's elementid must be rejected.
-        $this->expectException(moodle_exception::class);
-        mod_customcert_output_fragment_editelement([
-            'elementid' => $elementb->id,
-            'context'   => $contexta,
-        ]);
-    }
-
-    /**
      * Test the delete_issue web service.
+     *
+     * @covers \external::delete_issue
      */
     public function test_delete_issue(): void {
         global $DB;
@@ -548,8 +73,8 @@ final class external_test extends advanced_testcase {
         $this->getDataGenerator()->enrol_user($student2->id, $course->id);
 
         // Issue them both certificates.
-        $i1 = $this->issue_certificate((int)$customcert->id, (int)$student1->id);
-        $i2 = $this->issue_certificate((int)$customcert->id, (int)$student2->id);
+        $i1 = certificate::issue_certificate($customcert->id, $student1->id);
+        $i2 = certificate::issue_certificate($customcert->id, $student2->id);
 
         $this->assertEquals(2, $DB->count_records('customcert_issues'));
 
@@ -567,6 +92,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test the delete_issue web service.
+     *
+     * @covers \external::delete_issue
      */
     public function test_delete_issue_no_login(): void {
         global $DB;
@@ -586,8 +113,8 @@ final class external_test extends advanced_testcase {
         $this->getDataGenerator()->enrol_user($student2->id, $course->id);
 
         // Issue them both certificates.
-        $i1 = $this->issue_certificate((int)$customcert->id, (int)$student1->id);
-        $i2 = $this->issue_certificate((int)$customcert->id, (int)$student2->id);
+        $i1 = certificate::issue_certificate($customcert->id, $student1->id);
+        $i2 = certificate::issue_certificate($customcert->id, $student2->id);
 
         $this->assertEquals(2, $DB->count_records('customcert_issues'));
 
@@ -598,6 +125,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test the delete_issue web service.
+     *
+     * @covers \external::delete_issue
      */
     public function test_delete_issue_no_capability(): void {
         global $DB;
@@ -619,8 +148,8 @@ final class external_test extends advanced_testcase {
         $this->getDataGenerator()->enrol_user($student2->id, $course->id);
 
         // Issue them both certificates.
-        $i1 = $this->issue_certificate((int)$customcert->id, (int)$student1->id);
-        $i2 = $this->issue_certificate((int)$customcert->id, (int)$student2->id);
+        $i1 = certificate::issue_certificate($customcert->id, $student1->id);
+        $i2 = certificate::issue_certificate($customcert->id, $student2->id);
 
         $this->assertEquals(2, $DB->count_records('customcert_issues'));
 
@@ -631,6 +160,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test list_issues basic behaviour.
+     *
+     * @covers \mod_customcert\external::list_issues
      */
     public function test_list_issues_basic(): void {
         $this->setAdminUser();
@@ -644,7 +175,7 @@ final class external_test extends advanced_testcase {
         $this->getDataGenerator()->enrol_user($student->id, $course->id);
 
         // Issue certificate.
-        $issueid = $this->issue_certificate((int)$customcert->id, (int)$student->id);
+        $issueid = certificate::issue_certificate($customcert->id, $student->id);
 
         // Call the external function.
         $result = external::list_issues(null, null, null, false, 100, 0);
@@ -658,6 +189,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test list_issues filtered by user.
+     *
+     * @covers \mod_customcert\external::list_issues
      */
     public function test_list_issues_filter_by_user(): void {
         $this->setAdminUser();
@@ -674,8 +207,8 @@ final class external_test extends advanced_testcase {
         $this->getDataGenerator()->enrol_user($student2->id, $course->id);
 
         // Issue certificates.
-        $i1 = $this->issue_certificate((int)$customcert->id, (int)$student1->id);
-        $i2 = $this->issue_certificate((int)$customcert->id, (int)$student2->id);
+        $i1 = certificate::issue_certificate($customcert->id, $student1->id);
+        $i2 = certificate::issue_certificate($customcert->id, $student2->id);
 
         // Filter by student1.
         $result = external::list_issues(null, $student1->id, null, false, 100, 0);
@@ -687,6 +220,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test list_issues pagination.
+     *
+     * @covers \mod_customcert\external::list_issues
      */
     public function test_list_issues_pagination(): void {
         $this->setAdminUser();
@@ -694,12 +229,14 @@ final class external_test extends advanced_testcase {
         $course = $this->getDataGenerator()->create_course();
         $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
 
+        $student = $this->getDataGenerator()->create_user();
+        $this->getDataGenerator()->enrol_user($student->id, $course->id);
+
         // Issue 3 certificates.
         $ids = [];
-        for ($i = 0; $i < 3; $i++) {
-            $student = $this->getDataGenerator()->create_and_enrol($course);
-            $ids[] = $this->issue_certificate((int)$customcert->id, (int)$student->id);
-        }
+        $ids[] = certificate::issue_certificate($customcert->id, $student->id);
+        $ids[] = certificate::issue_certificate($customcert->id, $student->id);
+        $ids[] = certificate::issue_certificate($customcert->id, $student->id);
 
         // Get first two with limit=2.
         $result1 = external::list_issues(null, null, null, false, 2, 0);
@@ -716,6 +253,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test that includepdf works.
+     *
+     * @covers \mod_customcert\external::list_issues
      */
     public function test_list_issues_include_pdf(): void {
         $this->setAdminUser();
@@ -726,7 +265,7 @@ final class external_test extends advanced_testcase {
         $student = $this->getDataGenerator()->create_user();
         $this->getDataGenerator()->enrol_user($student->id, $course->id);
 
-        $issueid = $this->issue_certificate((int)$customcert->id, (int)$student->id);
+        $issueid = certificate::issue_certificate($customcert->id, $student->id);
 
         $result = external::list_issues(null, null, null, true, 100, 0);
         $result = external_api::clean_returnvalue(external::list_issues_returns(), $result);
@@ -739,6 +278,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test list_issues without logging in.
+     *
+     * @covers \mod_customcert\external::list_issues
      */
     public function test_list_issues_no_login(): void {
         // Expect require_login_exception *before* capability check.
@@ -749,6 +290,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test list_issues without capability.
+     *
+     * @covers \mod_customcert\external::list_issues
      */
     public function test_list_issues_no_capability(): void {
         $course = $this->getDataGenerator()->create_course();
@@ -764,18 +307,6 @@ final class external_test extends advanced_testcase {
     }
 
     /**
-     * Issue a certificate via the service for test setup.
-     *
-     * @param int $customcertid
-     * @param int $userid
-     * @return int
-     */
-    private function issue_certificate(int $customcertid, int $userid): int {
-        $service = certificate_issue_service::create();
-        return $service->issue_certificate($customcertid, $userid);
-    }
-
-    /**
      * Helper to create a customcert with a template, page, and element.
      *
      * @param stdClass $course
@@ -786,9 +317,9 @@ final class external_test extends advanced_testcase {
 
         $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
         $templaterecord = $DB->get_record('customcert_templates', ['id' => $customcert->templateid], '*', MUST_EXIST);
-        $template = template::from_record($templaterecord);
+        $template = new template($templaterecord);
 
-        $pageid = template_service::create()->add_page($template);
+        $pageid = $template->add_page();
 
         $element = new stdClass();
         $element->pageid = $pageid;
@@ -812,6 +343,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test that save_element rejects an element belonging to a different template.
+     *
+     * @covers \mod_customcert\external::save_element
      */
     public function test_save_element_cross_template_access_denied(): void {
         $this->setAdminUser();
@@ -825,12 +358,14 @@ final class external_test extends advanced_testcase {
         [, , , $elementidb] = $this->create_cert_with_element($courseb);
 
         // Try to save element from Course B using Course A's templateid.
-        $this->expectException(moodle_exception::class);
+        $this->expectException(\moodle_exception::class);
         external::save_element($certa->templateid, $elementidb, []);
     }
 
     /**
      * Test that save_element succeeds when element belongs to the given template.
+     *
+     * @covers \mod_customcert\external::save_element
      */
     public function test_save_element_same_template_allowed(): void {
         $this->setAdminUser();
@@ -847,14 +382,13 @@ final class external_test extends advanced_testcase {
                 ['name' => 'text', 'value' => 'Updated text'],
             ]
         );
-        $cleaned = external_api::clean_returnvalue(external::save_element_returns(), $result);
-        $this->assertIsArray($cleaned);
-        $this->assertSame((int)$elementid, (int)$cleaned['id']);
-        $this->assertArrayHasKey('html', $cleaned);
+        $this->assertTrue($result);
     }
 
     /**
      * Test that get_element_html rejects an element belonging to a different template.
+     *
+     * @covers \mod_customcert\external::get_element_html
      */
     public function test_get_element_html_cross_template_access_denied(): void {
         $this->setAdminUser();
@@ -868,12 +402,14 @@ final class external_test extends advanced_testcase {
         [, , , $elementidb] = $this->create_cert_with_element($courseb);
 
         // Try to get HTML for element from Course B using Course A's templateid.
-        $this->expectException(moodle_exception::class);
+        $this->expectException(\moodle_exception::class);
         external::get_element_html($certa->templateid, $elementidb);
     }
 
     /**
      * Test that get_element_html succeeds when element belongs to the given template.
+     *
+     * @covers \mod_customcert\external::get_element_html
      */
     public function test_get_element_html_same_template_allowed(): void {
         $this->setAdminUser();
@@ -888,6 +424,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test that get_element_html rejects a user who can view the certificate but cannot manage it.
+     *
+     * @covers \mod_customcert\external::get_element_html
      */
     public function test_get_element_html_rejects_view_only_capability(): void {
         $course = $this->getDataGenerator()->create_course();
@@ -904,6 +442,8 @@ final class external_test extends advanced_testcase {
 
     /**
      * Test list_issues PDF limit.
+     *
+     * @covers \mod_customcert\external::list_issues
      */
     public function test_list_issues_pdf_limit(): void {
         $this->setAdminUser();
@@ -915,7 +455,7 @@ final class external_test extends advanced_testcase {
         for ($i = 0; $i < 25; $i++) {
             $user = $this->getDataGenerator()->create_user();
             $this->getDataGenerator()->enrol_user($user->id, $course->id);
-            $this->issue_certificate((int) $customcert->id, (int) $user->id);
+            certificate::issue_certificate($customcert->id, $user->id);
         }
 
         // Call the external function with includepdf=true and limit=500.

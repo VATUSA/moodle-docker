@@ -22,30 +22,16 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_grade;
-
-use grade_item;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element as base_element;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\preparable_form_interface;
-use mod_customcert\element\stylable_payload;
-use mod_customcert\element_helper;
-use mod_customcert\service\element_renderer;
-use MoodleQuickForm;
-use pdf;
-use restore_customcert_activity_task;
-use stdClass;
-use mod_customcert\element\restorable_element_interface;
 
 defined('MOODLE_INTERNAL') || die();
 
-global $CFG;
-require_once($CFG->libdir . '/gradelib.php');
+/**
+ * Grade - Course
+ */
+define('CUSTOMCERT_GRADE_COURSE', '0');
 
-// Legacy grade identifier was a global define; migrate to class constant below.
+require_once($CFG->libdir . '/gradelib.php');
 
 /**
  * The customcert element grade's core interaction API.
@@ -54,26 +40,25 @@ require_once($CFG->libdir . '/gradelib.php');
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    preparable_form_interface,
-    renderable_element_interface,
-    restorable_element_interface
-{
-    /** @var string Course grade identifier. */
-    public const string GRADE_COURSE = '0';
-
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
+class element extends \mod_customcert\element {
+    /**
+     * This function renders the form elements when adding a customcert element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function render_form_elements($mform) {
         global $COURSE;
 
+        // Get the grade items we can display.
         $gradeitems = [];
-        $gradeitems[self::GRADE_COURSE] = get_string('coursegrade', 'customcertelement_grade');
-        $gradeitems = $gradeitems + element_helper::get_grade_items($COURSE);
+        $gradeitems[CUSTOMCERT_GRADE_COURSE] = get_string('coursegrade', 'customcertelement_grade');
+        $gradeitems = $gradeitems + \mod_customcert\element_helper::get_grade_items($COURSE);
 
+        // The grade items.
         $mform->addElement('select', 'gradeitem', get_string('gradeitem', 'customcertelement_grade'), $gradeitems);
         $mform->addHelpButton('gradeitem', 'gradeitem', 'customcertelement_grade');
 
+        // The grade format.
         $mform->addElement(
             'select',
             'gradeformat',
@@ -83,137 +68,157 @@ class element extends base_element implements
         $mform->setType('gradeformat', PARAM_INT);
         $mform->addHelpButton('gradeformat', 'gradeformat', 'customcertelement_grade');
 
-        element_helper::render_common_form_elements($mform, $this->showposxy);
+        parent::render_form_elements($mform);
     }
 
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        return array_merge(
-            [
-                'gradeitem' => (string)($formdata->gradeitem ?? ''),
-                'gradeformat' => isset($formdata->gradeformat) ? (string)$formdata->gradeformat : '',
-            ],
-            stylable_payload::from_form($formdata)->to_array(),
-        );
+    /**
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
+     *
+     * @param \stdClass $data the form data.
+     * @return string the json encoded array
+     */
+    public function save_unique_data($data) {
+        // Array of data we will be storing in the database.
+        $arrtostore = [
+            'gradeitem' => $data->gradeitem,
+            'gradeformat' => $data->gradeformat,
+        ];
+
+        // Encode these variables before saving into the DB.
+        return json_encode($arrtostore);
     }
 
-
-
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
             return;
         }
 
-        $courseid = element_helper::get_courseid($this->id);
+        $courseid = \mod_customcert\element_helper::get_courseid($this->id);
 
-        $payload = $this->get_payload();
-        if (empty($payload) || !isset($payload['gradeitem'])) {
-            return; // Nothing to render if not configured.
-        }
-        $gradeitem = (string)$payload['gradeitem'];
-        $gradeformat = isset($payload['gradeformat']) ? (int)$payload['gradeformat'] : GRADE_DISPLAY_TYPE_REAL;
+        // Decode the information stored in the database.
+        $gradeinfo = json_decode($this->get_data());
+        $gradeitem = $gradeinfo->gradeitem;
+        $gradeformat = $gradeinfo->gradeformat;
 
+        // If we are previewing this certificate then just show a demonstration grade.
         if ($preview) {
-            $courseitem = grade_item::fetch_course_item($courseid);
-            $grade = grade_format_gradevalue(100.0, $courseitem, true, $gradeformat);
+            $courseitem = \grade_item::fetch_course_item($courseid);
+            $grade = grade_format_gradevalue('100', $courseitem, true, $gradeinfo->gradeformat);
         } else {
-            if ($gradeitem === self::GRADE_COURSE) {
-                $grade = element_helper::get_course_grade_info(
+            if ($gradeitem == CUSTOMCERT_GRADE_COURSE) {
+                $grade = \mod_customcert\element_helper::get_course_grade_info(
                     $courseid,
                     $gradeformat,
-                    (int)$user->id
+                    $user->id
                 );
             } else if (strpos($gradeitem, 'gradeitem:') === 0) {
-                $gradeitemid = (int)substr($gradeitem, 10);
-                $grade = element_helper::get_grade_item_info(
+                $gradeitemid = substr($gradeitem, 10);
+                $grade = \mod_customcert\element_helper::get_grade_item_info(
                     $gradeitemid,
                     $gradeformat,
-                    (int)$user->id,
+                    $user->id,
                     $courseid
                 );
             } else {
-                $grade = element_helper::get_mod_grade_info(
-                    (int)$gradeitem,
+                $grade = \mod_customcert\element_helper::get_mod_grade_info(
+                    $gradeitem,
                     $gradeformat,
-                    (int)$user->id,
+                    $user->id,
                     $courseid
                 );
             }
 
-            $grade = $grade ? $grade->get_displaygrade() : '';
+            if ($grade) {
+                $grade = $grade->get_displaygrade();
+            }
         }
 
-        if ($renderer) {
-            $renderer->render_content($this, $grade);
-        } else {
-            element_helper::render_content($pdf, $this, $grade);
-        }
-    }
-
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
-        global $COURSE;
-
-        if (empty($this->get_data())) {
-            return '';
-        }
-
-        $payload = $this->get_payload();
-        $gradeformat = isset($payload['gradeformat']) ? (int)$payload['gradeformat'] : GRADE_DISPLAY_TYPE_REAL;
-
-        $courseitem = grade_item::fetch_course_item($COURSE->id);
-
-        $grade = grade_format_gradevalue(100.0, $courseitem, true, $gradeformat);
-
-        if ($renderer) {
-            return (string) $renderer->render_content($this, $grade);
-        }
-
-        return element_helper::render_html_content($this, $grade);
-    }
-
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        $payload = $this->get_payload();
-        if (isset($payload['gradeitem'])) {
-            $mform->getElement('gradeitem')->setValue((string)$payload['gradeitem']);
-        }
-        if (isset($payload['gradeformat'])) {
-            $mform->getElement('gradeformat')->setValue((int)$payload['gradeformat']);
-        }
+        \mod_customcert\element_helper::render_content($pdf, $this, $grade);
     }
 
     /**
-     * Remaps the stored grade item to the restored course module or grade item.
+     * Render the element in html.
      *
-     * A 'gradeitem:<id>' value is mapped as a grade item and any other value as a course module id.
-     * Values with no mapping, such as the course grade, are left unchanged.
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
      *
-     * @param restore_customcert_activity_task $restore
+     * @return string the html
      */
-    #[\Override]
-    public function after_restore_from_backup(restore_customcert_activity_task $restore): void {
-        global $DB;
+    public function render_html() {
+        global $COURSE;
 
-        $data = $this->get_payload();
-        if (empty($data) || empty($data['gradeitem'])) {
+        // If there is no element data, we have nothing to display.
+        if (empty($this->get_data())) {
             return;
         }
 
+        // Decode the information stored in the database.
+        $gradeinfo = json_decode($this->get_data());
+
+        $courseitem = \grade_item::fetch_course_item($COURSE->id);
+
+        $grade = grade_format_gradevalue('100', $courseitem, true, $gradeinfo->gradeformat);
+
+        return \mod_customcert\element_helper::render_html_content($this, $grade);
+    }
+
+    /**
+     * Sets the data on the form when editing an element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function definition_after_data($mform) {
+        // Set the item and format for this element.
+        if (!empty($this->get_data())) {
+            $gradeinfo = json_decode($this->get_data());
+
+            $element = $mform->getElement('gradeitem');
+            $element->setValue($gradeinfo->gradeitem);
+
+            $element = $mform->getElement('gradeformat');
+            $element->setValue($gradeinfo->gradeformat);
+        }
+
+        parent::definition_after_data($mform);
+    }
+
+    /**
+     * This function is responsible for handling the restoration process of the element.
+     *
+     * We will want to update the course module the grade element is pointing to as it will
+     * have changed in the course restore.
+     *
+     * @param \restore_customcert_activity_task $restore
+     */
+    public function after_restore($restore) {
+        global $DB;
+
+        $gradeinfo = json_decode($this->get_data());
+
         $isgradeitem = false;
-        $oldid = $data['gradeitem'];
-        if (str_starts_with($data['gradeitem'], 'gradeitem:')) {
+        $oldid = $gradeinfo->gradeitem;
+        if (str_starts_with($gradeinfo->gradeitem, 'gradeitem:')) {
             $isgradeitem = true;
-            $oldid = str_replace('gradeitem:', '', $data['gradeitem']);
+            $oldid = str_replace('gradeitem:', '', $gradeinfo->gradeitem);
         }
 
         $itemname = $isgradeitem ? 'grade_item' : 'course_module';
-        // Use the restore task mapping API instead of restore_dbops to allow unit testing without temp tables.
-        $newid = $restore->get_mappingid($itemname, (int)$oldid);
-        if ($newid) {
-            $data['gradeitem'] = ($isgradeitem ? 'gradeitem:' : '') . $newid;
-            $DB->set_field('customcert_elements', 'data', json_encode($data), ['id' => $this->get_id()]);
+        if ($newitem = \restore_dbops::get_backup_ids_record($restore->get_restoreid(), $itemname, $oldid)) {
+            $gradeinfo->gradeitem = '';
+            if ($isgradeitem) {
+                $gradeinfo->gradeitem = 'gradeitem:';
+            }
+            $gradeinfo->gradeitem = $gradeinfo->gradeitem . $newitem->newitemid;
+            $DB->set_field('customcert_elements', 'data', $this->save_unique_data($gradeinfo), ['id' => $this->get_id()]);
         }
     }
 

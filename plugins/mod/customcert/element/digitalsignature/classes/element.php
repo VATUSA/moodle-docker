@@ -22,21 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_digitalsignature;
-
-use context_course;
-use context_system;
-use core_collator;
-use mod_customcert\service\form_service;
-use mod_customcert\element_helper;
-use mod_customcert\service\element_renderer;
-use MoodleQuickForm;
-use pdf;
-use stdClass;
-use stored_file;
-use customcertelement_digitalsignature\digitalsignature_payload;
 
 /**
  * The customcert element digital signature's core interaction API.
@@ -49,12 +35,12 @@ class element extends \customcertelement_image\element {
     /**
      * @var array The file manager options for the certificate.
      */
-    protected array $signaturefilemanageroptions = [];
+    protected $signaturefilemanageroptions = [];
 
     /**
      * Constructor.
      *
-     * @param stdClass $element the element data
+     * @param \stdClass $element the element data
      */
     public function __construct($element) {
         global $COURSE;
@@ -69,21 +55,11 @@ class element extends \customcertelement_image\element {
     }
 
     /**
-     * Renders an empty positioned block in the designer; the signature is only drawn in the PDF.
+     * This function renders the form elements when adding a customcert element.
      *
-     * @param element_renderer|null $renderer the renderer service
-     * @return string
+     * @param \MoodleQuickForm $mform the edit_form instance
      */
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
-        if ($renderer) {
-            return (string)$renderer->render_content($this, '');
-        }
-        return '';
-    }
-
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
+    public function render_form_elements($mform) {
         $mform->addElement('select', 'fileid', get_string('image', 'customcertelement_image'), self::get_images());
 
         $mform->addElement(
@@ -121,11 +97,12 @@ class element extends \customcertelement_image\element {
         $mform->setType('signaturecontactinfo', PARAM_TEXT);
         $mform->setDefault('signaturecontactinfo', '');
 
-        element_helper::render_form_element_width($mform);
-        element_helper::render_form_element_height($mform);
+        \mod_customcert\element_helper::render_form_element_width($mform);
+
+        \mod_customcert\element_helper::render_form_element_height($mform);
 
         if (get_config('customcert', 'showposxy')) {
-            element_helper::render_form_element_position($mform);
+            \mod_customcert\element_helper::render_form_element_position($mform);
         }
 
         $mform->addElement(
@@ -146,137 +123,69 @@ class element extends \customcertelement_image\element {
     }
 
     /**
-     * Populates the form from the stored payload and prepares the image and signature draft areas.
+     * Handles saving the form elements created by this element.
+     * Can be overridden if more functionality is needed.
      *
-     * The stored signature password is not populated into the form.
-     *
-     * @param MoodleQuickForm $mform
+     * @param \stdClass $data the form data
+     * @return bool true of success, false otherwise.
      */
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
+    public function save_form_elements($data) {
         global $COURSE, $SITE;
 
+        // Set the context.
+        if ($COURSE->id == $SITE->id) {
+            $context = \context_system::instance();
+        } else {
+            $context = \context_course::instance($COURSE->id);
+        }
+
+        // Handle file uploads.
+        \mod_customcert\certificate::upload_files($data->customcertimage, $context->id);
+
+        // Handle file certificate uploads.
+        \mod_customcert\certificate::upload_files($data->digitalsignature, $context->id, 'signature');
+
+        return parent::save_form_elements($data);
+    }
+
+    /**
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
+     *
+     * @param \stdClass $data the form data
+     * @return string the json encoded array
+     */
+    public function save_unique_data($data) {
+        // If the password field was left blank, preserve the previously stored password.
+        $existingpassword = '';
         if (!empty($this->get_data())) {
-            $payload = $this->get_payload();
-
-            if (isset($payload['signaturename'])) {
-                $mform->setDefault('signaturename', (string)$payload['signaturename']);
-            }
-            if (isset($payload['signaturelocation'])) {
-                $mform->setDefault('signaturelocation', (string)$payload['signaturelocation']);
-            }
-            if (isset($payload['signaturereason'])) {
-                $mform->setDefault('signaturereason', (string)$payload['signaturereason']);
-            }
-            if (isset($payload['signaturecontactinfo'])) {
-                $mform->setDefault('signaturecontactinfo', (string)$payload['signaturecontactinfo']);
-            }
-
-            if (!empty($payload['signaturefilename'])) {
-                if ($signaturefile = $this->get_signature_file()) {
-                    $mform->setDefault('signaturefileid', $signaturefile->get_id());
-                }
-            }
-
-            if (
-                isset(
-                    $payload['contextid'],
-                    $payload['filearea'],
-                    $payload['itemid'],
-                    $payload['filepath'],
-                    $payload['filename']
-                )
-            ) {
-                if ($file = $this->get_file()) {
-                    $mform->setDefault('fileid', $file->get_id());
-                }
-            }
-
-            // Populate size controls via defaults so they survive set_data lifecycle.
-            if (isset($payload['width'])) {
-                $mform->setDefault('width', (int)$payload['width']);
-            }
-            if (isset($payload['height'])) {
-                $mform->setDefault('height', (int)$payload['height']);
-            }
+            $existing = json_decode($this->get_data(), true);
+            $existingpassword = $existing['signaturepassword'] ?? '';
         }
-
-        // Prepare the draft areas for the uploaders so previously uploaded files show up.
-        if ($COURSE->id == $SITE->id) {
-            $context = \context_system::instance();
+        $submittedpassword = (string)($data->signaturepassword ?? '');
+        if ($submittedpassword !== '') {
+            // A new password was supplied — encrypt it before storing.
+            $password = \core\encryption::encrypt($submittedpassword);
         } else {
-            $context = \context_course::instance($COURSE->id);
-        }
-
-        $draftitemid = file_get_submitted_draft_itemid('customcertimage');
-        file_prepare_draft_area($draftitemid, $context->id, 'mod_customcert', 'image', 0, $this->filemanageroptions);
-        $mform->getElement('customcertimage')->setValue($draftitemid);
-
-        $draftitemid = file_get_submitted_draft_itemid('digitalsignature');
-        file_prepare_draft_area($draftitemid, $context->id, 'mod_customcert', 'signature', 0, $this->signaturefilemanageroptions);
-        $mform->getElement('digitalsignature')->setValue($draftitemid);
-    }
-
-    /**
-     * Returns the configured width for this element from its JSON data, not the standard width column.
-     *
-     * @return int|null Width in mm, or null if not set.
-     */
-    #[\Override]
-    public function get_width(): ?int {
-        $payload = $this->get_payload();
-        if (empty($payload)) {
-            return null;
-        }
-        return isset($payload['width']) && $payload['width'] !== '' ? (int)$payload['width'] : null;
-    }
-
-    /**
-     * Returns the configured height for this element from its JSON data.
-     *
-     * @return int|null Height in mm, or null if not set.
-     */
-    #[\Override]
-    public function get_height(): ?int {
-        $payload = $this->get_payload();
-        if (empty($payload)) {
-            return null;
-        }
-        return isset($payload['height']) && $payload['height'] !== '' ? (int)$payload['height'] : null;
-    }
-
-    #[\Override]
-    public function normalise_data(#[\SensitiveParameter] stdClass $formdata): array {
-        global $COURSE, $SITE;
-
-        if ($COURSE->id == $SITE->id) {
-            $context = \context_system::instance();
-        } else {
-            $context = \context_course::instance($COURSE->id);
-        }
-
-        if (isset($formdata->customcertimage)) {
-            form_service::upload_files($formdata->customcertimage, $context->id);
-        }
-
-        if (isset($formdata->digitalsignature)) {
-            form_service::upload_files($formdata->digitalsignature, $context->id, 'signature');
+            // No new password — keep whatever is already stored (already encrypted or empty).
+            $password = $existingpassword;
         }
 
         $arrtostore = [
-            'signaturename' => $formdata->signaturename ?? '',
-            'signaturepassword' => $this->resolve_password((string)($formdata->signaturepassword ?? '')),
-            'signaturelocation' => $formdata->signaturelocation ?? '',
-            'signaturereason' => $formdata->signaturereason ?? '',
-            'signaturecontactinfo' => $formdata->signaturecontactinfo ?? '',
-            'width' => !empty($formdata->width) ? (int) $formdata->width : 0,
-            'height' => !empty($formdata->height) ? (int) $formdata->height : 0,
+            'signaturename' => $data->signaturename,
+            'signaturepassword' => $password,
+            'signaturelocation' => $data->signaturelocation,
+            'signaturereason' => $data->signaturereason,
+            'signaturecontactinfo' => $data->signaturecontactinfo,
+            'width' => !empty($data->width) ? (int) $data->width : 0,
+            'height' => !empty($data->height) ? (int) $data->height : 0,
         ];
 
+        // Array of data we will be storing in the database.
         $fs = get_file_storage();
 
-        if (!empty($formdata->fileid) && array_key_exists((int)$formdata->fileid, self::get_images())) {
-            if ($file = $fs->get_file_by_id($formdata->fileid)) {
+        if (!empty($data->fileid) && array_key_exists((int)$data->fileid, self::get_images())) {
+            if ($file = $fs->get_file_by_id($data->fileid)) {
                 $arrtostore += [
                     'contextid' => $file->get_contextid(),
                     'filearea' => $file->get_filearea(),
@@ -287,8 +196,8 @@ class element extends \customcertelement_image\element {
             }
         }
 
-        if (!empty($formdata->signaturefileid) && array_key_exists((int)$formdata->signaturefileid, self::get_signatures())) {
-            if ($signaturefile = $fs->get_file_by_id($formdata->signaturefileid)) {
+        if (!empty($data->signaturefileid) && array_key_exists((int)$data->signaturefileid, self::get_signatures())) {
+            if ($signaturefile = $fs->get_file_by_id($data->signaturefileid)) {
                 $arrtostore += [
                     'signaturecontextid' => $signaturefile->get_contextid(),
                     'signaturefilearea' => $signaturefile->get_filearea(),
@@ -299,33 +208,40 @@ class element extends \customcertelement_image\element {
             }
         }
 
-        return digitalsignature_payload::from_array($arrtostore)->to_array();
+        return json_encode($arrtostore);
     }
 
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
             return;
         }
 
-        $payload = $this->get_payload();
+        $imageinfo = json_decode($this->get_data());
 
         // Render the visual image, if one is configured. This is optional and independent
         // of whether the cryptographic signature below gets applied.
-        if (!empty($payload['filename']) && ($file = $this->get_file())) {
+        if (!empty($imageinfo->filename) && ($file = $this->get_file())) {
             $location = make_request_directory() . '/target';
             $file->copy_content_to($location);
 
             $mimetype = $file->get_mimetype();
             if ($mimetype == 'image/svg+xml') {
-                $pdf->ImageSVG($location, $this->get_posx(), $this->get_posy(), (int)$payload['width'], (int)$payload['height']);
+                $pdf->ImageSVG($location, $this->get_posx(), $this->get_posy(), $imageinfo->width, $imageinfo->height);
             } else {
-                $pdf->Image($location, $this->get_posx(), $this->get_posy(), (int)$payload['width'], (int)$payload['height']);
+                $pdf->Image($location, $this->get_posx(), $this->get_posy(), $imageinfo->width, $imageinfo->height);
             }
         }
 
         // If there is no signature file, there is nothing to cryptographically sign.
-        if (empty($payload['signaturefilename'])) {
+        if (empty($imageinfo->signaturefilename)) {
             return;
         }
 
@@ -333,72 +249,82 @@ class element extends \customcertelement_image\element {
             $location = make_request_directory() . '/target';
             $signaturefile->copy_content_to($location);
             $info = [
-                'Name' => (string)($payload['signaturename'] ?? ''),
-                'Location' => (string)($payload['signaturelocation'] ?? ''),
-                'Reason' => (string)($payload['signaturereason'] ?? ''),
-                'ContactInfo' => (string)($payload['signaturecontactinfo'] ?? ''),
+                'Name' => $imageinfo->signaturename,
+                'Location' => $imageinfo->signaturelocation,
+                'Reason' => $imageinfo->signaturereason,
+                'ContactInfo' => $imageinfo->signaturecontactinfo,
             ];
             // Decrypt the stored password before passing it to the PDF signing library.
-            $encryptedpassword = (string)($payload['signaturepassword'] ?? '');
-            $signaturepassword = $encryptedpassword !== '' ? \core\encryption::decrypt($encryptedpassword) : '';
+            $signaturepassword = !empty($imageinfo->signaturepassword)
+                ? \core\encryption::decrypt($imageinfo->signaturepassword)
+                : '';
             $pdf->setSignature('file://' . $location, '', $signaturepassword, '', 2, $info);
-            $pdf->setSignatureAppearance($this->get_posx(), $this->get_posy(), (int)$payload['width'], (int)$payload['height']);
+            $pdf->setSignatureAppearance($this->get_posx(), $this->get_posy(), $imageinfo->width, $imageinfo->height);
         }
     }
 
     /**
-     * Return the list of possible digital signature files to use.
+     * Sets the data on the form when editing an element.
      *
-     * @return array the list of signature files that can be used
+     * @param \MoodleQuickForm $mform the edit_form instance
      */
-    public static function get_signatures() {
-        global $COURSE;
+    public function definition_after_data($mform) {
+        global $COURSE, $SITE;
 
-        $fs = get_file_storage();
-
-        $arrfiles = [];
-        if (
-            $files = $fs->get_area_files(
-                context_system::instance()->id,
-                'mod_customcert',
-                'signature',
-                false,
-                'filename',
-                false
-            )
-        ) {
-            foreach ($files as $hash => $file) {
-                $arrfiles[$file->get_id()] = $file->get_filename();
-            }
-        }
-        if (
-            $files = $fs->get_area_files(
-                context_course::instance($COURSE->id)->id,
-                'mod_customcert',
-                'signature',
-                false,
-                'filename',
-                false
-            )
-        ) {
-            foreach ($files as $hash => $file) {
-                $arrfiles[$file->get_id()] = $file->get_filename();
-            }
+        // Set the context.
+        if ($COURSE->id == $SITE->id) {
+            $context = \context_system::instance();
+        } else {
+            $context = \context_course::instance($COURSE->id);
         }
 
-        core_collator::asort($arrfiles);
-        $arrfiles = ['0' => get_string('nosignature', 'customcertelement_digitalsignature')] + $arrfiles;
+        if (!empty($this->get_data())) {
+            $imageinfo = json_decode($this->get_data());
 
-        return $arrfiles;
+            $element = $mform->getElement('signaturename');
+            $element->setValue($imageinfo->signaturename);
+
+            $element = $mform->getElement('signaturelocation');
+            $element->setValue($imageinfo->signaturelocation);
+
+            $element = $mform->getElement('signaturereason');
+            $element->setValue($imageinfo->signaturereason);
+
+            $element = $mform->getElement('signaturecontactinfo');
+            $element->setValue($imageinfo->signaturecontactinfo);
+
+            if (!empty($imageinfo->signaturefilename)) {
+                if ($signaturefile = $this->get_signature_file()) {
+                    $element = $mform->getElement('signaturefileid');
+                    $element->setValue($signaturefile->get_id());
+                }
+            }
+        }
+
+        // Editing existing instance - copy existing files into draft area.
+        $draftitemid = file_get_submitted_draft_itemid('digitalsignature');
+        file_prepare_draft_area(
+            $draftitemid,
+            $context->id,
+            'mod_customcert',
+            'signature',
+            0,
+            $this->signaturefilemanageroptions
+        );
+        $element = $mform->getElement('digitalsignature');
+        $element->setValue($draftitemid);
+
+        parent::definition_after_data($mform);
     }
 
     /**
      * Normalises a signaturepassword value recovered from a backup for safe storage.
      *
-     * Four cases are handled:
+     * Three cases are handled:
      *  - Empty/missing password: returned as-is (empty string).
-     *  - Recognisable Moodle ciphertext (starts with the Sodium method prefix) that decrypts
-     *    successfully on this site: preserved as-is (already encrypted with this site's key).
+     *  - Recognisable Moodle ciphertext (starts with the Sodium or legacy OpenSSL method
+     *    prefix) that decrypts successfully on this site: preserved as-is (already encrypted
+     *    with this site's key).
      *  - Recognisable Moodle ciphertext that cannot be decrypted on this site (foreign-site
      *    key): cleared to empty string so the administrator must re-enter it.
      *  - Anything else (legacy plaintext, including plaintext containing a colon such as
@@ -407,14 +333,17 @@ class element extends \customcertelement_image\element {
      * @param string $value The raw signaturepassword value from the backup.
      * @return string The normalised value safe to store in customcert_elements.data.
      */
-    public static function normalise_restore_password(#[\SensitiveParameter] string $value): string {
+    public static function normalise_restore_password(string $value): string {
         if ($value === '') {
             return '';
         }
         // Detect Moodle ciphertext by its method prefix. A generic "<word>:" heuristic would
         // misclassify legitimate plaintext passwords such as "secret:1234", so only the
         // encryption method(s) this site's core encryption API actually supports are checked.
-        if (str_starts_with($value, \core\encryption::METHOD_SODIUM . ':')) {
+        // Moodle 4.4 retains legacy OpenSSL decrypt support alongside the current Sodium method.
+        $isencrypted = str_starts_with($value, \core\encryption::METHOD_SODIUM . ':')
+            || str_starts_with($value, \core\encryption::METHOD_OPENSSL . ':');
+        if ($isencrypted) {
             // Looks like Moodle-encrypted data. Try to decrypt with this site's key.
             try {
                 \core\encryption::decrypt($value);
@@ -431,43 +360,80 @@ class element extends \customcertelement_image\element {
     }
 
     /**
-     * Returns the password to store: the submitted value when non-empty, otherwise the
-     * previously stored password so that leaving the field blank on edit does not erase it.
+     * Return the list of possible images to use.
      *
-     * @param string $submitted The value submitted via the form password field.
-     * @return string
+     * @return array the list of images that can be used
      */
-    private function resolve_password(#[\SensitiveParameter] string $submitted): string {
-        if ($submitted !== '') {
-            // A new password was supplied — encrypt it before storing.
-            return \core\encryption::encrypt($submitted);
+    public static function get_signatures() {
+        global $COURSE;
+
+        // Create file storage object.
+        $fs = get_file_storage();
+
+        // The array used to store the digital signatures.
+        $arrfiles = [];
+        // Loop through the files uploaded in the system context.
+        if (
+            $files = $fs->get_area_files(
+                \context_system::instance()->id,
+                'mod_customcert',
+                'signature',
+                false,
+                'filename',
+                false
+            )
+        ) {
+            foreach ($files as $hash => $file) {
+                $arrfiles[$file->get_id()] = $file->get_filename();
+            }
         }
-        // No new password — keep whatever is already stored (already encrypted or empty).
-        $payload = $this->get_payload();
-        return (string)($payload['signaturepassword'] ?? '');
+        // Loop through the files uploaded in the course context.
+        if (
+            $files = $fs->get_area_files(
+                \context_course::instance($COURSE->id)->id,
+                'mod_customcert',
+                'signature',
+                false,
+                'filename',
+                false
+            )
+        ) {
+            foreach ($files as $hash => $file) {
+                $arrfiles[$file->get_id()] = $file->get_filename();
+            }
+        }
+
+        \core_collator::asort($arrfiles);
+        $arrfiles = ['0' => get_string('nosignature', 'customcertelement_digitalsignature')] + $arrfiles;
+
+        return $arrfiles;
     }
 
     /**
      * Fetch stored file.
      *
-     * @return stored_file|bool stored_file instance if exists, false if not
+     * @return \stored_file|bool stored_file instance if exists, false if not
      */
     public function get_signature_file() {
-        $payload = $this->get_payload();
+        $imageinfo = json_decode($this->get_data());
 
         $fs = get_file_storage();
 
         return $fs->get_file(
-            (int)$payload['signaturecontextid'],
+            $imageinfo->signaturecontextid,
             'mod_customcert',
-            (string)$payload['signaturefilearea'],
-            (int)$payload['signatureitemid'],
-            (string)$payload['signaturefilepath'],
-            (string)$payload['signaturefilename']
+            $imageinfo->signaturefilearea,
+            $imageinfo->signatureitemid,
+            $imageinfo->signaturefilepath,
+            $imageinfo->signaturefilename
         );
     }
 
-    #[\Override]
+    /**
+     * {@inheritdoc}
+     *
+     * @return bool
+     */
     public function has_save_and_continue(): bool {
         return true;
     }

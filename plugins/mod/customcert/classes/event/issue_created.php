@@ -24,8 +24,6 @@
 
 namespace mod_customcert\event;
 
-use moodle_url;
-
 /**
  * Event class for when a custom certificate is issued to a user.
  *
@@ -34,25 +32,39 @@ use moodle_url;
  * @license   http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class issue_created extends \core\event\base {
-    #[\Override]
-    protected function init(): void {
+    /**
+     * Initialises the event.
+     */
+    protected function init() {
         $this->data['crud'] = 'c'; // A 'create' operation.
         $this->data['edulevel'] = self::LEVEL_OTHER; // Not teaching, participation, etc.
         $this->data['objecttable'] = 'customcert_issues'; // The DB table this event pertains to.
     }
 
-    #[\Override]
-    public static function get_name(): string {
+    /**
+     * Returns the localized event name.
+     *
+     * @return string The name of the event.
+     */
+    public static function get_name() {
         return get_string('eventissuecreated', 'mod_customcert');
     }
 
-    #[\Override]
-    public function get_description(): string {
+    /**
+     * Returns a description of what happened.
+     *
+     * @return string A detailed description of the event.
+     */
+    public function get_description() {
         return "The user with id '{$this->userid}' was issued a custom certificate with issue id '{$this->objectid}'.";
     }
 
-    #[\Override]
-    public function get_url(): moodle_url {
-        return new moodle_url('/mod/customcert/view.php', ['id' => $this->contextinstanceid]);
+    /**
+     * Returns the URL relevant to the event.
+     *
+     * @return \moodle_url A URL to view the certificate or related activity.
+     */
+    public function get_url() {
+        return new \moodle_url('/mod/customcert/view.php', ['id' => $this->contextinstanceid]);
     }
 }

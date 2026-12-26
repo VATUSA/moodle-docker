@@ -22,9 +22,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use mod_customcert\local\upgrade\row_migrator;
-use mod_customcert\service\certificate_storage_service;
-
 /**
  * Define the complete customcert structure for restore, with file and id annotations.
  *
@@ -33,22 +30,33 @@ use mod_customcert\service\certificate_storage_service;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class restore_customcert_activity_structure_step extends restore_activity_structure_step {
-    #[\Override]
+    /**
+     * Define the different items to restore.
+     *
+     * @return array the restore paths
+     */
     protected function define_structure() {
+        // The array used to store the path to the items we want to restore.
         $paths = [];
 
+        // The customcert instance.
         $paths[] = new restore_path_element('customcert', '/activity/customcert');
 
+        // The templates.
         $paths[] = new restore_path_element('customcert_template', '/activity/customcert/template');
 
+        // The pages.
         $paths[] = new restore_path_element('customcert_page', '/activity/customcert/template/pages/page');
 
+        // The elements.
         $paths[] = new restore_path_element('customcert_element', '/activity/customcert/template/pages/page/element');
 
+        // Check if we want the issues as well.
         if ($this->get_setting_value('userinfo')) {
             $paths[] = new restore_path_element('customcert_issue', '/activity/customcert/issues/issue');
         }
 
+        // Return the paths wrapped into standard activity structure.
         return $this->prepare_activity_structure($paths);
     }
 
@@ -65,6 +73,7 @@ class restore_customcert_activity_structure_step extends restore_activity_struct
         $data->timecreated = $this->apply_date_offset($data->timecreated);
         $data->timemodified = $this->apply_date_offset($data->timemodified);
 
+        // Insert the customcert record.
         $newitemid = $DB->insert_record('customcert', $data);
 
         // Immediately after inserting record call this.
@@ -89,6 +98,7 @@ class restore_customcert_activity_structure_step extends restore_activity_struct
         $newitemid = $DB->insert_record('customcert_templates', $data);
         $this->set_mapping('customcert_template', $oldid, $newitemid);
 
+        // Update the template id for the customcert.
         $customcert = new stdClass();
         $customcert->id = $this->get_new_parentid('customcert');
         $customcert->templateid = $newitemid;
@@ -129,71 +139,6 @@ class restore_customcert_activity_structure_step extends restore_activity_struct
         $data->timecreated = $this->apply_date_offset($data->timecreated);
         $data->timemodified = $this->apply_date_offset($data->timemodified);
 
-        // Legacy backups may contain a separate 'width' field. Since width is now
-        // stored inside the JSON 'data', merge it here before inserting.
-        $haslegacyvisualfields = property_exists($data, 'width') || property_exists($data, 'font')
-            || property_exists($data, 'fontsize') || property_exists($data, 'colour');
-        $legacywidth = null;
-        if (property_exists($data, 'width')) {
-            // Note: width can legitimately be 0 (auto). Only treat NULL as no-op.
-            if ($data->width !== null && $data->width !== '') {
-                $legacywidth = (int) $data->width;
-            }
-            // Do not try to insert an unknown field into DB.
-            unset($data->width);
-        }
-
-        // Merge legacy visual fields into JSON data when present in older backups.
-        $legacyfont = property_exists($data, 'font') ? $data->font : null;
-        $legacyfontsize = property_exists($data, 'fontsize') ? $data->fontsize : null;
-        $legacycolour = property_exists($data, 'colour') ? $data->colour : null;
-
-        // Determine whether the stored data is already a valid JSON object payload.
-        // Non-JSON legacy data (plain strings, scalars, null) must always be migrated
-        // even when no legacy visual fields are present in the backup row.
-        $rawdata = $data->data ?? null;
-        $decoded = null;
-        $isjson = false;
-        if ($rawdata !== null && $rawdata !== '') {
-            $decoded = json_decode((string) $rawdata, true);
-            $isjson = json_last_error() === JSON_ERROR_NONE;
-        }
-        // Legacy data is anything that is not a valid JSON object.
-        // Arrays, scalars, invalid JSON, null, and empty strings are all legacy.
-        // {} and {"x":1} are valid JSON objects and are not legacy.
-        $trimmed = ($rawdata !== null) ? trim((string) $rawdata) : '';
-        $isjsonobject = $isjson && $trimmed !== '' && $trimmed[0] === '{' && is_array($decoded);
-        $dataislegacy = !$isjsonobject;
-
-        if (($data->element ?? null) === 'text' && $haslegacyvisualfields) {
-            $data->data = row_migrator::migrate_text_row($rawdata, $legacywidth, $legacyfont, $legacyfontsize, $legacycolour);
-        } else if (
-            $legacywidth !== null || $legacyfont !== null || $legacyfontsize !== null || $legacycolour !== null
-            || $dataislegacy
-        ) {
-            // Use the border-specific migration path for border elements, mirroring
-            // the logic in db/upgrade.php so that legacy border thickness is preserved.
-            $data->data = (($data->element ?? null) === 'border')
-                ? row_migrator::migrate_border_row(
-                    $rawdata,
-                    $legacywidth,
-                    $legacyfont,
-                    $legacyfontsize,
-                    $legacycolour
-                )
-                : row_migrator::migrate_row(
-                    $rawdata,
-                    $legacywidth,
-                    $legacyfont,
-                    $legacyfontsize,
-                    $legacycolour,
-                    $data->element ?? null
-                );
-        }
-
-        // Unset legacy fields so they are not inserted as separate columns.
-        unset($data->font, $data->fontsize, $data->colour);
-
         // Normalise the signaturepassword for digitalsignature elements.
         // Passwords are site-specific encrypted values; a plaintext legacy password must be
         // encrypted, a valid same-site ciphertext is preserved, and a foreign-site ciphertext
@@ -228,17 +173,17 @@ class restore_customcert_activity_structure_step extends restore_activity_struct
         $data->userid = $this->get_mappingid('user', $data->userid);
 
         $newitemid = $DB->insert_record('customcert_issues', $data);
-        $this->set_mapping('customcert_issue', $oldid, $newitemid, true);
+        $this->set_mapping('customcert_issue', $oldid, $newitemid);
     }
 
-    #[\Override]
+    /**
+     * Called immediately after all the other restore functions.
+     */
     protected function after_execute() {
         parent::after_execute();
 
+        // Add the files.
         $this->add_related_files('mod_customcert', 'intro', null);
-
-        // Only present in backups taken with user data; the issue ids are remapped to the restored issues.
-        $this->add_related_files('mod_customcert', certificate_storage_service::FILEAREA, 'customcert_issue');
 
         // Note - we can't use get_old_contextid() as it refers to the module context.
         $this->add_related_files('mod_customcert', 'image', null, $this->get_task()->get_info()->original_course_contextid);

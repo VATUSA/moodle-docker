@@ -15,19 +15,17 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Contains unit tests for mod_customcert_mod_form's completionemailed rule.
+ * Tests for the completionemailed completion rule on the activity instance form.
  *
  * @package    mod_customcert
  * @copyright  2026 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace mod_customcert;
 
 use advanced_testcase;
-use context_system;
+use context_course;
 use MoodleQuickForm;
 use ReflectionClass;
 
@@ -35,38 +33,27 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/customcert/mod_form.php');
+require_once($CFG->dirroot . '/mod/customcert/lib.php');
 require_once($CFG->libdir . '/formslib.php');
-require_once($CFG->libdir . '/completionlib.php');
 
 /**
- * Unit tests for mod_customcert_mod_form's completionemailed rule.
- *
- * Since Moodle 4.3, the Default activity completion page renders all modules' completion
- * elements on one shared form, so element ids must be suffixed. These tests call
- * add_completion_rules() etc. directly with the constructor skipped, since building a real
- * moodleform_mod (or that shared page) is expensive for this alone.
+ * Tests for the completionemailed completion rule on the activity instance form.
  *
  * @package    mod_customcert
  * @copyright  2026 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert_mod_form::class, 'add_completion_rules')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert_mod_form::class, 'completion_rule_enabled')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert_mod_form::class, 'validation')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert_mod_form::class, 'data_postprocessing')]
 final class mod_form_completion_test extends advanced_testcase {
     /**
-     * Build a mod_customcert_mod_form with the given suffix, skipping the constructor (which
+     * Build a mod_customcert_mod_form with the given context, skipping the constructor (which
      * would otherwise eagerly build the full form and require a real course module context).
      *
-     * @param string $suffix
-     * @param int $currentemailstudents The emailstudents value to report as currently stored.
-     *   Ignored if $current is provided.
-     * @param object|null $current Override for $this->current, e.g. to simulate a new instance
-     *   (which has no stored emailstudents yet) via (object)['add' => 'customcert'].
+     * @param \context $context
+     * @param object $current Value for $this->current, e.g. (object)['add' => 'customcert'] for
+     *   a new instance.
      * @return \mod_customcert_mod_form
      */
-    private function make_form(string $suffix, int $currentemailstudents = 1, ?object $current = null): \mod_customcert_mod_form {
+    private function make_form(\context $context, object $current): \mod_customcert_mod_form {
         $refclass = new ReflectionClass(\mod_customcert_mod_form::class);
         $form = $refclass->newInstanceWithoutConstructor();
 
@@ -76,248 +63,261 @@ final class mod_form_completion_test extends advanced_testcase {
 
         $contextprop = $refclass->getProperty('context');
         $contextprop->setAccessible(true);
-        $contextprop->setValue($form, context_system::instance());
+        $contextprop->setValue($form, $context);
 
         $currentprop = $refclass->getProperty('current');
         $currentprop->setAccessible(true);
-        $currentprop->setValue($form, $current ?? (object)['emailstudents' => $currentemailstudents]);
-
-        $form->set_suffix($suffix);
+        $currentprop->setValue($form, $current);
 
         return $form;
     }
 
     /**
-     * add_completion_rules() must append the suffix to the checkbox element id it adds, and
-     * completion_rule_enabled() must read from the correspondingly suffixed data key.
+     * Fetch the MoodleQuickForm underlying a form built by make_form(), bypassing get_form()'s
+     * protected visibility.
+     *
+     * @param \mod_customcert_mod_form $form
+     * @return MoodleQuickForm
      */
-    public function test_completion_elements_are_suffixed(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
+    private function get_mform(\mod_customcert_mod_form $form): MoodleQuickForm {
+        $refclass = new ReflectionClass(\mod_customcert_mod_form::class);
+        $formprop = $refclass->getProperty('_form');
+        $formprop->setAccessible(true);
 
-        $form = $this->make_form('_customcert');
-
-        $elements = $form->add_completion_rules();
-        $this->assertSame(['completionemailed_customcert'], $elements);
-
-        $this->assertTrue($form->completion_rule_enabled(['completionemailed_customcert' => 1]));
-        $this->assertFalse($form->completion_rule_enabled(['completionemailed' => 1]));
-        $this->assertFalse($form->completion_rule_enabled(['completionemailed_customcert' => 0]));
+        return $formprop->getValue($form);
     }
 
     /**
-     * With no suffix set (the ordinary per-instance settings page), the element id and data key
-     * must remain the plain, unsuffixed 'completionemailed'.
+     * Create a course, a user with a fresh role in it, and return [user, context, roleid].
+     *
+     * @return array{0: \stdClass, 1: \context_course, 2: int}
      */
-    public function test_completion_elements_without_suffix(): void {
+    private function create_user_with_role(): array {
+        $course = $this->getDataGenerator()->create_course();
+        $context = context_course::instance($course->id);
+        $user = $this->getDataGenerator()->create_user();
+
+        $roleid = create_role('Certificate manager', 'certmanager', 'Test role');
+        role_assign($roleid, $user->id, $context->id);
+
+        return [$user, $context, $roleid];
+    }
+
+    /**
+     * completion_rule_enabled() must reflect the submitted completionemailed value.
+     *
+     * @covers \mod_customcert_mod_form::completion_rule_enabled
+     */
+    public function test_completion_rule_enabled(): void {
         $this->resetAfterTest();
-        $this->setAdminUser();
 
-        $form = $this->make_form('');
-
-        $elements = $form->add_completion_rules();
-        $this->assertSame(['completionemailed'], $elements);
+        $refclass = new ReflectionClass(\mod_customcert_mod_form::class);
+        $form = $refclass->newInstanceWithoutConstructor();
 
         $this->assertTrue($form->completion_rule_enabled(['completionemailed' => 1]));
+        $this->assertFalse($form->completion_rule_enabled(['completionemailed' => 0]));
+        $this->assertFalse($form->completion_rule_enabled([]));
     }
 
     /**
-     * When the current user can't manage emailstudents and it isn't already enabled for this
-     * instance, the disabled-note static element must also carry the suffix -- otherwise it
-     * would collide with another module's element of the same unsuffixed id on the same page.
+     * A user with mod/customcert:manageemailstudents gets the checkbox wired with a disabledIf()
+     * against emailstudents, rather than a static note.
+     *
+     * @covers \mod_customcert_mod_form::add_completion_rules
      */
-    public function test_disabled_note_element_is_suffixed(): void {
+    public function test_add_completion_rules_disables_on_emailstudents_for_manager(): void {
         $this->resetAfterTest();
-        $this->setUser($this->getDataGenerator()->create_user());
 
-        $form = $this->make_form('_customcert', 0);
+        [$user, $context, $roleid] = $this->create_user_with_role();
+        assign_capability('mod/customcert:manageemailstudents', CAP_ALLOW, $roleid, $context->id, true);
+        accesslib_clear_all_caches_for_unit_testing();
+        $this->setUser($user);
 
+        $form = $this->make_form($context, (object)['add' => 'customcert']);
+        $elements = $form->add_completion_rules();
+
+        $this->assertEquals(['completionemailed'], $elements);
+
+        $mform = $this->get_mform($form);
+        $this->assertFalse($mform->elementExists('completionemailed_disabled_note'));
+
+        $refclass = new ReflectionClass(\MoodleQuickForm::class);
+        $depsprop = $refclass->getProperty('_dependencies');
+        $depsprop->setAccessible(true);
+        $dependencies = $depsprop->getValue($mform);
+
+        $this->assertArrayHasKey('emailstudents', $dependencies);
+        $this->assertArrayHasKey('eq', $dependencies['emailstudents']);
+        $this->assertArrayHasKey('0', $dependencies['emailstudents']['eq']);
+        $this->assertContains('completionemailed', $dependencies['emailstudents']['eq']['0']);
+    }
+
+    /**
+     * A user without mod/customcert:manageemailstudents, on an instance that doesn't have
+     * emailstudents enabled, gets the checkbox force-disabled with an explanatory note, since they
+     * have no way to make emailstudents true themselves.
+     *
+     * @covers \mod_customcert_mod_form::add_completion_rules
+     */
+    public function test_add_completion_rules_force_disabled_without_capability_and_emailstudents_off(): void {
+        $this->resetAfterTest();
+        set_config('emailstudents', 0, 'customcert');
+
+        [$user, $context, $roleid] = $this->create_user_with_role();
+        assign_capability('mod/customcert:manageemailstudents', CAP_PROHIBIT, $roleid, $context->id, true);
+        accesslib_clear_all_caches_for_unit_testing();
+        $this->setUser($user);
+
+        $form = $this->make_form($context, (object)['add' => 'customcert']);
         $form->add_completion_rules();
 
-        $formprop = (new ReflectionClass(\mod_customcert_mod_form::class))->getProperty('_form');
-        $formprop->setAccessible(true);
-        $mform = $formprop->getValue($form);
+        $mform = $this->get_mform($form);
+        $this->assertTrue($mform->elementExists('completionemailed_disabled_note'));
+    }
 
-        $this->assertTrue($mform->elementExists('completionemailed_disabled_note_customcert'));
+    /**
+     * A user without mod/customcert:manageemailstudents, editing an existing instance that already
+     * has emailstudents enabled, is not force-disabled: the stored value is used as the effective
+     * emailstudents, even though they can't see or change the field themselves.
+     *
+     * @covers \mod_customcert_mod_form::add_completion_rules
+     */
+    public function test_add_completion_rules_not_forced_when_existing_instance_has_emailstudents(): void {
+        $this->resetAfterTest();
+
+        [$user, $context, $roleid] = $this->create_user_with_role();
+        assign_capability('mod/customcert:manageemailstudents', CAP_PROHIBIT, $roleid, $context->id, true);
+        accesslib_clear_all_caches_for_unit_testing();
+        $this->setUser($user);
+
+        $form = $this->make_form($context, (object)['update' => 1, 'emailstudents' => 1]);
+        $form->add_completion_rules();
+
+        $mform = $this->get_mform($form);
         $this->assertFalse($mform->elementExists('completionemailed_disabled_note'));
     }
 
     /**
-     * On a new instance, a user without manageemailstudents falls back to the site default
-     * for emailstudents, not the (nonexistent) stored value.
+     * data_postprocessing() clears a submitted completionemailed = 1 whenever the submitted
+     * completion tracking is not automatic, so a stale value can't survive a switch to
+     * none/manual tracking.
+     *
+     * @covers \mod_customcert_mod_form::data_postprocessing
      */
-    public function test_completion_checkbox_uses_site_default_on_new_instance_when_enabled(): void {
+    public function test_data_postprocessing_clears_completionemailed_when_not_automatic(): void {
         $this->resetAfterTest();
-        set_config('emailstudents', 1, 'customcert');
-        $this->setUser($this->getDataGenerator()->create_user());
 
-        $form = $this->make_form('_customcert', 0, (object)['add' => 'customcert']);
+        $course = $this->getDataGenerator()->create_course();
+        $form = $this->make_form(context_course::instance($course->id), (object)['add' => 'customcert']);
 
-        $form->add_completion_rules();
+        $data = (object)[
+            'add' => 1,
+            'completionunlocked' => 1,
+            'completion' => COMPLETION_TRACKING_MANUAL,
+            'completionemailed' => 1,
+        ];
+        $form->data_postprocessing($data);
 
-        $formprop = (new ReflectionClass(\mod_customcert_mod_form::class))->getProperty('_form');
-        $formprop->setAccessible(true);
-        $mform = $formprop->getValue($form);
-
-        $this->assertFalse($mform->elementExists('completionemailed_disabled_note_customcert'));
+        $this->assertEquals(0, $data->completionemailed);
     }
 
     /**
-     * Same as above, but the checkbox stays disabled when the site default is off.
+     * data_postprocessing() leaves a submitted completionemailed = 1 untouched when completion
+     * tracking is automatic.
+     *
+     * @covers \mod_customcert_mod_form::data_postprocessing
      */
-    public function test_completion_checkbox_disabled_on_new_instance_when_site_default_off(): void {
+    public function test_data_postprocessing_preserves_completionemailed_when_automatic(): void {
         $this->resetAfterTest();
-        set_config('emailstudents', 0, 'customcert');
-        $this->setUser($this->getDataGenerator()->create_user());
 
-        $form = $this->make_form('_customcert', 0, (object)['add' => 'customcert']);
+        $course = $this->getDataGenerator()->create_course();
+        $form = $this->make_form(context_course::instance($course->id), (object)['add' => 'customcert']);
 
-        $form->add_completion_rules();
+        $data = (object)[
+            'add' => 1,
+            'completionunlocked' => 1,
+            'completion' => COMPLETION_TRACKING_AUTOMATIC,
+            'completionemailed' => 1,
+        ];
+        $form->data_postprocessing($data);
 
-        $formprop = (new ReflectionClass(\mod_customcert_mod_form::class))->getProperty('_form');
-        $formprop->setAccessible(true);
-        $mform = $formprop->getValue($form);
-
-        $this->assertTrue($mform->elementExists('completionemailed_disabled_note_customcert'));
+        $this->assertEquals(1, $data->completionemailed);
     }
 
     /**
-     * validation() must use the same site-default fallback as add_completion_rules() for a
-     * new instance.
+     * validation() rejects completionemailed = 1 submitted alongside emailstudents = 0 by a user
+     * who can manage emailstudents -- the server-side guard against a crafted POST bypassing the
+     * JS-side disabledIf().
+     *
+     * @covers \mod_customcert_mod_form::validation
      */
-    public function test_validation_uses_site_default_emailstudents_on_new_instance(): void {
-        global $CFG;
-
+    public function test_validation_rejects_completionemailed_without_emailstudents(): void {
         $this->resetAfterTest();
-        $this->setUser($this->getDataGenerator()->create_user());
-        // Irrelevant to what's under test here; skips core_availability's own data requirements.
-        $CFG->enableavailability = false;
 
-        $form = $this->make_form('_customcert', 0, (object)['add' => 'customcert']);
+        $course = $this->getDataGenerator()->create_course();
+        $form = $this->make_form(context_course::instance($course->id), (object)['add' => 'customcert']);
+
         $data = [
+            'completionemailed' => 1,
+            'emailstudents' => 0,
             'modulename' => 'customcert',
             'instance' => 0,
             'coursemodule' => 0,
-            'completionemailed_customcert' => 1,
+            'availabilityconditionsjson' => '{"op":"&","c":[],"showc":[]}',
         ];
+        $errors = $form->validation($data, []);
 
+        $this->assertArrayHasKey('completionemailed', $errors);
+    }
+
+    /**
+     * validation() accepts completionemailed = 1 when emailstudents = 1 is submitted alongside it.
+     *
+     * @covers \mod_customcert_mod_form::validation
+     */
+    public function test_validation_accepts_completionemailed_with_emailstudents(): void {
+        $this->resetAfterTest();
+
+        $course = $this->getDataGenerator()->create_course();
+        $form = $this->make_form(context_course::instance($course->id), (object)['add' => 'customcert']);
+
+        $data = [
+            'completionemailed' => 1,
+            'emailstudents' => 1,
+            'modulename' => 'customcert',
+            'instance' => 0,
+            'coursemodule' => 0,
+            'availabilityconditionsjson' => '{"op":"&","c":[],"showc":[]}',
+        ];
+        $errors = $form->validation($data, []);
+
+        $this->assertArrayNotHasKey('completionemailed', $errors);
+    }
+
+    /**
+     * A user without mod/customcert:manageemailstudents never submits the emailstudents field at
+     * all, so validation() must fall back to the effective (stored, or site default) value rather
+     * than treating its absence as false.
+     *
+     * @covers \mod_customcert_mod_form::validation
+     */
+    public function test_validation_falls_back_to_effective_emailstudents_when_absent(): void {
+        $this->resetAfterTest();
         set_config('emailstudents', 1, 'customcert');
+
+        $course = $this->getDataGenerator()->create_course();
+        $form = $this->make_form(context_course::instance($course->id), (object)['add' => 'customcert']);
+
+        // No 'emailstudents' key at all: this user never had the field registered for them.
+        $data = [
+            'completionemailed' => 1,
+            'modulename' => 'customcert',
+            'instance' => 0,
+            'coursemodule' => 0,
+            'availabilityconditionsjson' => '{"op":"&","c":[],"showc":[]}',
+        ];
         $errors = $form->validation($data, []);
-        $this->assertArrayNotHasKey('completionemailed_customcert', $errors);
 
-        set_config('emailstudents', 0, 'customcert');
-        $errors = $form->validation($data, []);
-        $this->assertArrayHasKey('completionemailed_customcert', $errors);
-    }
-
-    /**
-     * data_postprocessing() clears completionemailed when completion tracking isn't automatic.
-     */
-    public function test_data_postprocessing_clears_rule_when_not_automatic(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-
-        $form = $this->make_form('_customcert');
-
-        $data = (object)[
-            'add' => 1,
-            'completionunlocked' => 1,
-            'completion_customcert' => COMPLETION_TRACKING_MANUAL,
-            'completionemailed_customcert' => 1,
-        ];
-
-        $form->data_postprocessing($data);
-
-        $this->assertEquals(0, $data->completionemailed_customcert);
-    }
-
-    /**
-     * data_postprocessing() leaves completionemailed alone when automatic and checked.
-     */
-    public function test_data_postprocessing_keeps_rule_when_automatic_and_checked(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-
-        $form = $this->make_form('_customcert');
-
-        $data = (object)[
-            'add' => 1,
-            'completionunlocked' => 1,
-            'completion_customcert' => COMPLETION_TRACKING_AUTOMATIC,
-            'completionemailed_customcert' => 1,
-        ];
-
-        $form->data_postprocessing($data);
-
-        $this->assertEquals(1, $data->completionemailed_customcert);
-    }
-
-    /**
-     * Data provider of the site-wide 'emailstudents' default, for the default-completion-form
-     * tests below that must behave identically regardless of it.
-     *
-     * @return array[]
-     */
-    public static function site_default_emailstudents_provider(): array {
-        return [
-            'Site default disabled' => [0],
-            'Site default enabled' => [1],
-        ];
-    }
-
-    /**
-     * With manageemailstudents, disabledIf() binds to 'emailstudents' -- a field the shared
-     * Default activity completion form never adds, so the checkbox stays usable there
-     * regardless of the site default.
-     *
-     * @param int $sitedefault The site-wide 'emailstudents' config value.
-     */
-    #[\PHPUnit\Framework\Attributes\DataProvider('site_default_emailstudents_provider')]
-    public function test_default_completion_form_with_manageemailstudents_capability(int $sitedefault): void {
-        $this->resetAfterTest();
-        set_config('emailstudents', $sitedefault, 'customcert');
-        $this->setAdminUser();
-
-        // Core function core_completion\manager::get_module_form() sets $data->add = $modname
-        // when there is no cm_info, which is always the case on the Default activity completion
-        // page.
-        $form = $this->make_form('_customcert', 0, (object)['add' => 'customcert']);
-        $elements = $form->add_completion_rules();
-
-        $this->assertSame(['completionemailed_customcert'], $elements);
-
-        $formprop = (new ReflectionClass(\mod_customcert_mod_form::class))->getProperty('_form');
-        $formprop->setAccessible(true);
-        $mform = $formprop->getValue($form);
-
-        $this->assertFalse($mform->elementExists('completionemailed_disabled_note_customcert'));
-        $this->assertFalse($mform->elementExists('emailstudents'));
-        $this->assertTrue($mform->elementExists('completionemailed_customcert'));
-    }
-
-    /**
-     * Without manageemailstudents, the checkbox instead follows the site default via
-     * get_effective_emailstudents().
-     *
-     * @param int $sitedefault The site-wide 'emailstudents' config value.
-     */
-    #[\PHPUnit\Framework\Attributes\DataProvider('site_default_emailstudents_provider')]
-    public function test_default_completion_form_without_manageemailstudents_capability(int $sitedefault): void {
-        $this->resetAfterTest();
-        set_config('emailstudents', $sitedefault, 'customcert');
-        $this->setUser($this->getDataGenerator()->create_user());
-
-        $form = $this->make_form('_customcert', 0, (object)['add' => 'customcert']);
-        $form->add_completion_rules();
-
-        $formprop = (new ReflectionClass(\mod_customcert_mod_form::class))->getProperty('_form');
-        $formprop->setAccessible(true);
-        $mform = $formprop->getValue($form);
-
-        if ($sitedefault) {
-            $this->assertFalse($mform->elementExists('completionemailed_disabled_note_customcert'));
-        } else {
-            $this->assertTrue($mform->elementExists('completionemailed_disabled_note_customcert'));
-        }
+        $this->assertArrayNotHasKey('completionemailed', $errors);
     }
 }

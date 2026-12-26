@@ -25,18 +25,11 @@
 
 namespace mod_customcert;
 
-defined('MOODLE_INTERNAL') || die();
-
-require_once(__DIR__ . '/fixtures/independent_native_element.php');
-
 use grade_item;
 use grade_grade;
 use context_module;
 use context_system;
 use advanced_testcase;
-use mod_customcert\service\template_repository;
-use mod_customcert\service\template_service;
-use stdClass;
 
 /**
  * Unit tests for the element helper class.
@@ -46,18 +39,10 @@ use stdClass;
  * @copyright  2017 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_courseid')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_context')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_grade_items')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_mod_grade_info')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_course_grade_info')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_grade_item_info')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_fonts')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_font_sizes')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_date_format_string')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\element_helper::class, 'get_available_element_types')]
 final class element_helper_test extends advanced_testcase {
-    #[\Override]
+    /**
+     * Test set up.
+     */
     public function setUp(): void {
         $this->resetAfterTest();
 
@@ -66,6 +51,8 @@ final class element_helper_test extends advanced_testcase {
 
     /**
      * Tests we are returning the correct course id for an element in a course customcert activity.
+     *
+     * @covers \element_helper::get_courseid
      */
     public function test_get_courseid_element_in_course_certificate(): void {
         global $DB;
@@ -78,15 +65,13 @@ final class element_helper_test extends advanced_testcase {
 
         // Get the template to add elements to.
         $template = $DB->get_record('customcert_templates', ['contextid' => context_module::instance($customcert->cmid)->id]);
-        $template = template::from_record((new template_repository())->get_by_id_or_fail((int)$template->id));
-
-        $service = template_service::create();
+        $template = new template($template);
 
         // Add a page to the template.
-        $pageid = $service->add_page($template);
+        $pageid = $template->add_page();
 
         // Add an element to this page.
-        $element = new stdClass();
+        $element = new \stdClass();
         $element->name = 'Test element';
         $element->element = 'testelement';
         $element->pageid = $pageid;
@@ -100,6 +85,8 @@ final class element_helper_test extends advanced_testcase {
 
     /**
      * Tests we are returning the correct course id for an element in a site template.
+     *
+     * @covers \element_helper::get_courseid
      */
     public function test_get_courseid_element_in_site_template(): void {
         global $DB, $SITE;
@@ -107,13 +94,11 @@ final class element_helper_test extends advanced_testcase {
         // Add a template to the site.
         $template = template::create('Site template', context_system::instance()->id);
 
-        $service = template_service::create();
-
         // Add a page to the template.
-        $pageid = $service->add_page($template);
+        $pageid = $template->add_page();
 
         // Add an element to this page.
-        $element = new stdClass();
+        $element = new \stdClass();
         $element->name = 'Test element';
         $element->element = 'testelement';
         $element->pageid = $pageid;
@@ -127,6 +112,8 @@ final class element_helper_test extends advanced_testcase {
 
     /**
      * Tests we are returning the correct course module id for an element in a course customcert activity.
+     *
+     * @covers \element_helper::get_context
      */
     public function test_get_context_element_in_course_certificate(): void {
         global $DB;
@@ -139,15 +126,13 @@ final class element_helper_test extends advanced_testcase {
 
         // Get the template to add elements to.
         $template = $DB->get_record('customcert_templates', ['contextid' => context_module::instance($customcert->cmid)->id]);
-        $template = template::from_record((new template_repository())->get_by_id_or_fail((int)$template->id));
-
-        $service = template_service::create();
+        $template = new template($template);
 
         // Add a page to the template.
-        $pageid = $service->add_page($template);
+        $pageid = $template->add_page();
 
         // Add an element to this page.
-        $element = new stdClass();
+        $element = new \stdClass();
         $element->name = 'Test element';
         $element->element = 'testelement';
         $element->pageid = $pageid;
@@ -164,6 +149,8 @@ final class element_helper_test extends advanced_testcase {
 
     /**
      * Tests we are returning the correct course module id for an element in a site template.
+     *
+     * @covers \element_helper::get_context
      */
     public function test_get_context_element_in_site_template(): void {
         global $DB;
@@ -171,13 +158,11 @@ final class element_helper_test extends advanced_testcase {
         // Add a template to the site.
         $template = template::create('Site template', context_system::instance()->id);
 
-        $service = template_service::create();
-
         // Add a page to the template.
-        $pageid = $service->add_page($template);
+        $pageid = $template->add_page();
 
         // Add an element to this page.
-        $element = new stdClass();
+        $element = new \stdClass();
         $element->name = 'Test element';
         $element->element = 'testelement';
         $element->pageid = $pageid;
@@ -191,6 +176,8 @@ final class element_helper_test extends advanced_testcase {
 
     /**
      * Test we return the correct grade items in a course.
+     *
+     * @covers \element_helper::get_grade_items
      */
     public function test_get_grade_items(): void {
         global $DB;
@@ -232,6 +219,8 @@ final class element_helper_test extends advanced_testcase {
 
     /**
      * Test we return the correct grade information for an activity.
+     *
+     * @covers \element_helper::get_mod_grade_info
      */
     public function test_get_mod_grade_info(): void {
         // Create a course.
@@ -301,6 +290,8 @@ final class element_helper_test extends advanced_testcase {
 
     /**
      * Test we return the correct grade information for a course.
+     *
+     * @covers \element_helper::get_course_grade_info
      */
     public function test_get_course_grade_info(): void {
         // Create a course.
@@ -361,6 +352,8 @@ final class element_helper_test extends advanced_testcase {
 
     /**
      * Test we return the correct grade information for a grade item.
+     *
+     * @covers \element_helper::get_grade_item_info
      */
     public function test_get_grade_item_info(): void {
         // Create a course.
@@ -417,120 +410,7 @@ final class element_helper_test extends advanced_testcase {
         $this->assertEquals(null, $grade->get_grade());
         $this->assertEquals('-', $grade->get_displaygrade());
         $this->assertEquals(null, $grade->get_dategraded());
+
         grade_get_setting($course->id, null, null, true);
-    }
-
-    /**
-     * get_fonts returns a non-empty array of font names.
-     */
-    public function test_get_fonts_returns_non_empty_array(): void {
-        $fonts = element_helper::get_fonts();
-        $this->assertIsArray($fonts);
-        $this->assertNotEmpty($fonts);
-        // Each value should be a string font name.
-        foreach ($fonts as $key => $value) {
-            $this->assertIsString($key);
-            $this->assertIsString($value);
-        }
-    }
-
-    /**
-     * get_font_sizes returns a non-empty array mapping size to size.
-     */
-    public function test_get_font_sizes_returns_non_empty_array(): void {
-        $sizes = element_helper::get_font_sizes();
-        $this->assertIsArray($sizes);
-        $this->assertNotEmpty($sizes);
-        foreach ($sizes as $key => $value) {
-            $this->assertIsInt($key);
-            $this->assertIsInt($value);
-        }
-    }
-
-    /**
-     * Data provider for get_date_format_string tests.
-     *
-     * @return array
-     */
-    public static function get_date_format_string_provider(): array {
-        return [
-            'numeric string 1' => ['1'],
-            'numeric string 2' => ['2'],
-            'numeric string 3' => ['3'],
-            'numeric string 4' => ['4'],
-            'numeric string 5' => ['5'],
-            'lang key strftimedate' => ['strftimedate'],
-        ];
-    }
-
-    /**
-     * get_date_format_string returns a non-empty string for all supported formats.
-     *
-     * @param string $dateformat
-     */
-    #[\PHPUnit\Framework\Attributes\DataProvider('get_date_format_string_provider')]
-    public function test_get_date_format_string_returns_non_empty_string(string $dateformat): void {
-        $date = mktime(12, 0, 0, 6, 15, 2020);
-        $result = element_helper::get_date_format_string($date, $dateformat);
-        $this->assertIsString($result);
-        $this->assertNotEmpty($result);
-    }
-
-    /**
-     * get_date_format_string produces the same output whether a numeric format is passed
-     * as a plain numeric string or as the result of casting an int to string — this is the
-     * backwards-compatibility regression test for legacy JSON data that stored dateformat as
-     * an integer (e.g. {"dateformat": 1}).
-     */
-    public function test_get_date_format_string_int_cast_to_string_matches_string(): void {
-        $date = mktime(12, 0, 0, 6, 15, 2020);
-        // Simulate what the call sites now do: (string) cast of a legacy int value.
-        foreach ([1, 2, 3, 4, 5] as $legacyint) {
-            $fromstring = element_helper::get_date_format_string($date, (string) $legacyint);
-            $this->assertIsString($fromstring);
-            $this->assertNotEmpty($fromstring);
-        }
-    }
-
-    /**
-     * Native elements without optional base-class methods are offered unless their can_add() hook says otherwise.
-     */
-    public function test_get_available_element_types_supports_optional_can_add(): void {
-        global $CFG;
-
-        $fixtures = [
-            'zzzjuniernohook' => '',
-            'zzzjunieravailable' => 'public static function can_add(): bool { return true; }',
-            'zzzjunierhidden' => 'public static function can_add(): bool { return false; }',
-        ];
-        foreach (array_keys($fixtures) as $foldername) {
-            $this->assertFalse(is_dir("$CFG->dirroot/mod/customcert/element/$foldername"));
-        }
-
-        try {
-            foreach ($fixtures as $foldername => $hook) {
-                $elementdir = "$CFG->dirroot/mod/customcert/element/$foldername";
-                mkdir($elementdir);
-                file_put_contents($elementdir . '/element.php', "<?php\nnamespace customcertelement_{$foldername};\n" .
-                    "class element extends \\mod_customcert\\tests\\fixtures\\independent_native_element { $hook }\n");
-                require_once($elementdir . '/element.php');
-            }
-            $this->assertFalse(is_callable(['\\customcertelement_zzzjuniernohook\\element', 'can_add']));
-
-            $options = element_helper::get_available_element_types();
-
-            $this->assertArrayHasKey('zzzjuniernohook', $options);
-            $this->assertArrayHasKey('zzzjunieravailable', $options);
-            $this->assertArrayNotHasKey('zzzjunierhidden', $options);
-            $this->assertArrayHasKey('text', $options);
-            // The fixture plugins have no language strings.
-            $this->assertDebuggingCalledCount(2);
-        } finally {
-            foreach (array_keys($fixtures) as $foldername) {
-                $elementdir = "$CFG->dirroot/mod/customcert/element/$foldername";
-                @unlink($elementdir . '/element.php');
-                @rmdir($elementdir);
-            }
-        }
     }
 }

@@ -22,22 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_userpicture;
-
-use context_user;
-use html_writer;
-use mod_customcert\element as base_element;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\preparable_form_interface;
-use mod_customcert\element_helper;
-use mod_customcert\service\element_renderer;
-use MoodleQuickForm;
-use pdf;
-use stdClass;
-use user_picture;
 
 /**
  * The customcert element userpicture's core interaction API.
@@ -46,55 +31,88 @@ use user_picture;
  * @copyright  2017 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    preparable_form_interface,
-    renderable_element_interface
-{
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
-        element_helper::render_form_element_width($mform);
-        element_helper::render_form_element_height($mform);
+class element extends \mod_customcert\element {
+    /**
+     * This function renders the form elements when adding a customcert element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function render_form_elements($mform) {
+        \mod_customcert\element_helper::render_form_element_width($mform);
+
+        \mod_customcert\element_helper::render_form_element_height($mform);
+
         if (get_config('customcert', 'showposxy')) {
-            element_helper::render_form_element_position($mform);
+            \mod_customcert\element_helper::render_form_element_position($mform);
         }
     }
 
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        return [
-            'width' => isset($formdata->width) ? (int)$formdata->width : 0,
-            'height' => isset($formdata->height) ? (int)$formdata->height : 0,
+    /**
+     * Performs validation on the element values.
+     *
+     * @param array $data the submitted data
+     * @param array $files the submitted files
+     * @return array the validation errors
+     */
+    public function validate_form_elements($data, $files) {
+        // Array to return the errors.
+        $errors = [];
+
+        // Validate the width.
+        $errors += \mod_customcert\element_helper::validate_form_element_width($data);
+
+        // Validate the height.
+        $errors += \mod_customcert\element_helper::validate_form_element_height($data);
+
+        // Validate the position.
+        if (get_config('customcert', 'showposxy')) {
+            $errors += \mod_customcert\element_helper::validate_form_element_position($data);
+        }
+
+        return $errors;
+    }
+
+    /**
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
+     *
+     * @param \stdClass $data the form data
+     * @return string the json encoded array
+     */
+    public function save_unique_data($data) {
+        // Array of data we will be storing in the database.
+        $arrtostore = [
+            'width' => (int) $data->width,
+            'height' => (int) $data->height,
         ];
+
+        return json_encode($arrtostore);
     }
 
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        $payload = $this->get_payload();
-        if (isset($payload['width'])) {
-            // Use defaults so values persist through Moodle's set_data lifecycle.
-            $mform->setDefault('width', (int)$payload['width']);
-        }
-        if (isset($payload['height'])) {
-            $mform->setDefault('height', (int)$payload['height']);
-        }
-    }
-
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
         global $CFG;
 
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
             return;
         }
 
-        $payload = $this->get_payload();
+        $imageinfo = json_decode($this->get_data());
 
-        $context = context_user::instance($user->id);
+        $context = \context_user::instance($user->id);
 
+        // Get files in the user icon area.
         $fs = get_file_storage();
         $files = $fs->get_area_files($context->id, 'user', 'icon', 0);
 
+        // Get the file we want to display.
         $file = null;
         foreach ($files as $filefound) {
             if (!$filefound->is_directory()) {
@@ -103,55 +121,80 @@ class element extends base_element implements
             }
         }
 
+        // Show image if we found one.
         if ($file) {
             $location = make_request_directory() . '/target';
             $file->copy_content_to($location);
-            $pdf->Image($location, $this->get_posx(), $this->get_posy(), (int)$payload['width'], (int)$payload['height']);
+            $pdf->Image($location, $this->get_posx(), $this->get_posy(), $imageinfo->width, $imageinfo->height);
         } else if ($preview) {
             // Can't find an image, but we are in preview mode then display default pic.
             $location = $CFG->dirroot . '/pix/u/f1.png';
-            $pdf->Image($location, $this->get_posx(), $this->get_posy(), (int)$payload['width'], (int)$payload['height']);
+            $pdf->Image($location, $this->get_posx(), $this->get_posy(), $imageinfo->width, $imageinfo->height);
         }
     }
 
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
+    /**
+     * Render the element in html.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     *
+     * @return string the html
+     */
+    public function render_html() {
         global $PAGE, $USER;
 
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
             return '';
         }
 
-        $payload = $this->get_payload();
+        $imageinfo = json_decode($this->get_data());
 
-        $userpicture = new user_picture($USER);
+        // Get the image.
+        $userpicture = new \user_picture($USER);
         $userpicture->size = 1;
         $url = $userpicture->get_url($PAGE)->out(false);
 
+        // The size of the images to use in the CSS style.
         $style = '';
-        if ((int)($payload['width'] ?? 0) === 0 && (int)($payload['height'] ?? 0) === 0) {
-            // Neither dimension is set, so no style is applied.
+        if ($imageinfo->width === 0 && $imageinfo->height === 0) {
+            // Put this in so code checker doesn't complain.
             $style .= '';
-        } else if ((int)($payload['width'] ?? 0) === 0) {
+        } else if ($imageinfo->width === 0) {
             // Then the height must be set.
-            $style .= 'width: ' . (int)$payload['height'] . 'mm; ';
-            $style .= 'height: ' . (int)$payload['height'] . 'mm';
-        } else if ((int)($payload['height'] ?? 0) === 0) {
+            $style .= 'width: ' . $imageinfo->height . 'mm; ';
+            $style .= 'height: ' . $imageinfo->height . 'mm';
+        } else if ($imageinfo->height === 0) {
             // Then the width must be set.
-            $style .= 'width: ' . (int)$payload['width'] . 'mm; ';
-            $style .= 'height: ' . (int)$payload['width'] . 'mm';
+            $style .= 'width: ' . $imageinfo->width . 'mm; ';
+            $style .= 'height: ' . $imageinfo->width . 'mm';
         } else {
             // Must both be set.
-            $style .= 'width: ' . (int)$payload['width'] . 'mm; ';
-            $style .= 'height: ' . (int)$payload['height'] . 'mm';
+            $style .= 'width: ' . $imageinfo->width . 'mm; ';
+            $style .= 'height: ' . $imageinfo->height . 'mm';
         }
 
-        $content = html_writer::tag('img', '', ['src' => $url, 'style' => $style]);
+        return \html_writer::tag('img', '', ['src' => $url, 'style' => $style]);
+    }
 
-        if ($renderer) {
-            return (string) $renderer->render_content($this, $content);
+    /**
+     * Sets the data on the form when editing an element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function definition_after_data($mform) {
+        // Set the image, width and height for this element.
+        if (!empty($this->get_data())) {
+            $imageinfo = json_decode($this->get_data());
+
+            $element = $mform->getElement('width');
+            $element->setValue($imageinfo->width);
+
+            $element = $mform->getElement('height');
+            $element->setValue($imageinfo->height);
         }
 
-        return $content;
+        parent::definition_after_data($mform);
     }
 }

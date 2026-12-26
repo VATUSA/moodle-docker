@@ -24,25 +24,12 @@
 
 namespace mod_customcert;
 
-use core_text;
-use moodle_exception;
-use mod_customcert\service\element_factory;
-use mod_customcert\service\element_layout;
-use mod_customcert\service\form_service;
-use mod_customcert\service\validation_service;
-use mod_customcert\element\form_element_interface;
-use mod_customcert\element\stylable_element_interface;
-use moodleform;
-use MoodleQuickForm;
-
 defined('MOODLE_INTERNAL') || die('Direct access to this script is forbidden.');
-
-global $CFG;
 
 require_once($CFG->dirroot . '/course/moodleform_mod.php');
 require_once($CFG->dirroot . '/mod/customcert/includes/colourpicker.php');
 
-MoodleQuickForm::registerElementType(
+\MoodleQuickForm::registerElementType(
     'customcert_colourpicker',
     $CFG->dirroot . '/mod/customcert/includes/colourpicker.php',
     'MoodleQuickForm_customcert_colourpicker'
@@ -55,28 +42,21 @@ MoodleQuickForm::registerElementType(
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class edit_element_form extends moodleform {
+class edit_element_form extends \moodleform {
     /**
-     * @var form_element_interface The element object used by the edit form.
+     * @var \mod_customcert\element The element object.
      */
-    protected form_element_interface $element;
+    protected $element;
 
     /**
-     * @var element_layout Layout DTO carrying position/alignment values.
+     * Form definition.
      */
-    protected element_layout $layout;
-
-    #[\Override]
     public function definition() {
         $mform =& $this->_form;
 
         $mform->updateAttributes(['id' => 'editelementform']);
 
         $element = $this->_customdata['element'];
-
-        $this->layout = element_layout::from_record(
-            is_object($element) ? $element : new \stdClass()
-        );
 
         // Add the field for the name of the element, this is required for all elements.
         $mform->addElement('text', 'name', get_string('elementname', 'customcert'), 'maxlength="255"');
@@ -85,22 +65,9 @@ class edit_element_form extends moodleform {
         $mform->addRule('name', get_string('required'), 'required', null, 'client');
         $mform->addHelpButton('name', 'elementname', 'customcert');
 
-        $factory = $this->_customdata['factory'] ?? element_factory::build_with_defaults();
-        $created = $factory->create_from_record($element);
-        if (!$created) {
-            throw new moodle_exception('invalidrecord', 'error');
-        }
-        if (!$created instanceof form_element_interface) {
-            throw new \coding_exception(
-                'Element of type "' . $element->element . '" does not support edit forms (must implement form_element_interface).'
-            );
-        }
-        $this->element = $created;
+        $this->element = \mod_customcert\element_factory::get_element_instance($element);
         $this->element->set_edit_element_form($this);
-
-        $formservice = new form_service();
-        $formservice->build_form($mform, $this->element);
-
+        $this->element->render_form_elements($mform);
         $buttonarray = [];
         $buttonarray[] = $mform->createElement('submit', 'savechanges', get_string('savechanges', 'customcert'));
 
@@ -116,39 +83,14 @@ class edit_element_form extends moodleform {
         $mform->addGroup($buttonarray, 'buttonar', '', [' '], false);
     }
 
-    #[\Override]
-    public function definition_after_data() {
-        $mform = $this->_form;
-
-        $styleproperties = [];
-        if ($this->element instanceof stylable_element_interface) {
-            $styleproperties = [
-                'font' => $this->element->get_font(),
-                'fontsize' => $this->element->get_fontsize(),
-                'colour' => $this->element->get_colour(),
-                'width' => $this->element->get_width(),
-            ];
-        }
-        $properties = array_merge([
-            'name' => $this->element->get_name(),
-        ], $styleproperties, [
-            'posx' => $this->layout->posx,
-            'posy' => $this->layout->posy,
-            'refpoint' => $this->layout->refpoint,
-            'alignment' => $this->layout->alignment,
-        ]);
-
-        foreach ($properties as $property => $value) {
-            if ($value !== null && $mform->elementExists($property)) {
-                $mform->setDefault($property, $value);
-            }
-        }
-
-        // Run element-specific form preparation (e.g., filemanager draft areas,
-        // dependent selects, default values). This is the correct lifecycle point
-        // for these operations — after set_data() has been called.
-        $formservice = new form_service();
-        $formservice->prepare_after_data($mform, $this->element);
+    /**
+     * Returns whether the form has a select element with the given name.
+     *
+     * @param string $name The element name.
+     * @return bool
+     */
+    public function is_select_element(string $name): bool {
+        return $this->_form->elementExists($name) && $this->_form->getElementType($name) === 'select';
     }
 
     /**
@@ -182,16 +124,28 @@ class edit_element_form extends moodleform {
         return $names;
     }
 
-    #[\Override]
+    /**
+     * Fill in the current page data for this customcert.
+     */
+    public function definition_after_data() {
+        $this->element->definition_after_data($this->_form);
+    }
+
+    /**
+     * Validation.
+     *
+     * @param array $data
+     * @param array $files
+     * @return array the errors that were found
+     */
     public function validation($data, $files) {
         $errors = [];
 
-        if (core_text::strlen($data['name'] ?? '') > 255) {
+        if (\core_text::strlen($data['name']) > 255) {
             $errors['name'] = get_string('nametoolong', 'customcert');
         }
 
-        $validationservice = new validation_service();
-        $errors += $validationservice->validate($this->element, $data);
+        $errors += $this->element->validate_form_elements($data, $files);
 
         return $errors;
     }

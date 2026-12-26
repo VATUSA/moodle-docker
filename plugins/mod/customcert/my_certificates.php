@@ -22,15 +22,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use mod_customcert\helper;
-use mod_customcert\local\pagination;
-use mod_customcert\my_certificates_table;
-use mod_customcert\service\certificate_repository;
-use mod_customcert\service\issue_repository;
-use mod_customcert\service\pdf_generation_service;
-use mod_customcert\service\template_repository;
-use mod_customcert\template;
-
 require_once('../../config.php');
 
 $userid = optional_param('userid', $USER->id, PARAM_INT);
@@ -46,24 +37,24 @@ if ($courseid) {
     require_login();
 }
 
-helper::require_view_user_certificates($userid);
+\mod_customcert\helper::require_view_user_certificates($userid);
 
 if ($downloadcert) {
     $certificateid = required_param('certificateid', PARAM_INT);
-    $certrepo = new certificate_repository();
-    $customcert = $certrepo->get_by_id_or_fail($certificateid);
-    $issuerepo = new issue_repository();
-    if (!$issuerepo->find_by_user_certificate((int)$customcert->id, $userid)) {
+    $customcert = $DB->get_record('customcert', ['id' => $certificateid], '*', MUST_EXIST);
+
+    // Check there exists an issued certificate for this user.
+    if (!$issue = $DB->get_record('customcert_issues', ['userid' => $userid, 'customcertid' => $customcert->id])) {
         throw new moodle_exception('You have not been issued a certificate');
     }
 }
 $page = optional_param('page', 0, PARAM_INT);
-$perpage = optional_param('perpage', pagination::CUSTOMCERT_PER_PAGE, PARAM_INT);
+$perpage = optional_param('perpage', \mod_customcert\certificate::CUSTOMCERT_PER_PAGE, PARAM_INT);
 $pageurl = $url = new moodle_url('/mod/customcert/my_certificates.php', ['userid' => $userid,
     'page' => $page, 'perpage' => $perpage]);
 
 // Check that we have a valid user.
-$user = core_user::get_user($userid, '*', MUST_EXIST);
+$user = \core_user::get_user($userid, '*', MUST_EXIST);
 
 $PAGE->set_url($pageurl);
 $PAGE->set_context(context_user::instance($userid));
@@ -71,14 +62,15 @@ $PAGE->set_title(get_string('mycertificates', 'customcert'));
 $PAGE->set_pagelayout('standard');
 $PAGE->navigation->extend_for_user($user);
 
+// Check if we requested to download a certificate.
 if ($downloadcert) {
-    $template = template::from_record((new template_repository())->get_by_id_or_fail((int)$customcert->templateid));
-    $pdfservice = pdf_generation_service::create();
-    $pdfservice->generate_pdf($template, userid: (int)$userid, usesessionlang: true);
+    $template = $DB->get_record('customcert_templates', ['id' => $customcert->templateid], '*', MUST_EXIST);
+    $template = new \mod_customcert\template($template);
+    $template->generate_pdf(false, $userid);
     exit();
 }
 
-$table = new my_certificates_table($userid, $download);
+$table = new \mod_customcert\my_certificates_table($userid, $download);
 $table->define_baseurl($pageurl);
 
 if ($table->is_downloading()) {
@@ -86,6 +78,7 @@ if ($table->is_downloading()) {
     exit();
 }
 
+// Additional page setup.
 $PAGE->navbar->add(get_string('profile'), new moodle_url('/user/profile.php', ['id' => $userid]));
 $PAGE->navbar->add(get_string('mycertificates', 'customcert'));
 

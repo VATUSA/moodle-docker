@@ -28,7 +28,7 @@ use context_system;
 use core\message\message;
 use core\task\adhoc_task;
 use core_user;
-use mod_customcert\service\certificate_download_service;
+use mod_customcert\certificate;
 use moodle_url;
 use stored_file;
 
@@ -45,7 +45,11 @@ use stored_file;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class generate_site_certificates_download_task extends adhoc_task {
-    #[\Override]
+    /**
+     * Get a descriptive name for this task (shown to admins).
+     *
+     * @return string
+     */
     public function get_name(): string {
         return get_string('taskgeneratesitecertificatesdownload', 'customcert');
     }
@@ -56,10 +60,7 @@ class generate_site_certificates_download_task extends adhoc_task {
      * Unexpected exceptions are intentionally not caught here so the adhoc task runner can
      * log the failure and retry according to its fail-delay schedule.
      */
-    #[\Override]
     public function execute(): void {
-        global $CFG;
-
         // The adhoc task runner sets up $USER to match the userid set on this task, so the
         // capability check below is evaluated against the user who requested the download.
         $userid = $this->get_userid();
@@ -77,20 +78,18 @@ class generate_site_certificates_download_task extends adhoc_task {
             return;
         }
 
-        require_once($CFG->libdir . '/filestorage/zip_archive.php');
-
-        $zip = $this->create_download_service()->generate_all_for_site_zip();
+        $zip = $this->generate_site_certificates_zip();
         if ($zip === null) {
             $this->send_notification($user, 'none');
             return;
         }
 
         $fs = get_file_storage();
-        $fs->delete_area_files($context->id, 'mod_customcert', certificate_download_service::SITE_DOWNLOAD_FILEAREA, $userid);
+        $fs->delete_area_files($context->id, 'mod_customcert', certificate::SITE_DOWNLOAD_FILEAREA, $userid);
         $storedfile = $fs->create_file_from_pathname([
             'contextid' => $context->id,
             'component' => 'mod_customcert',
-            'filearea' => certificate_download_service::SITE_DOWNLOAD_FILEAREA,
+            'filearea' => certificate::SITE_DOWNLOAD_FILEAREA,
             'itemid' => $userid,
             'filepath' => '/',
             'filename' => $zip['filename'],
@@ -100,14 +99,19 @@ class generate_site_certificates_download_task extends adhoc_task {
     }
 
     /**
-     * Create the certificate download service used by this task.
+     * Generate the site-wide certificates zip archive.
      *
      * Exposed for tests so failure paths can be exercised without catching exceptions.
      *
-     * @return certificate_download_service
+     * @param callable|null $zipfactory
+     * @param callable|null $requestdirfactory
+     * @return array{path: string, filename: string}|null
      */
-    protected function create_download_service(): certificate_download_service {
-        return certificate_download_service::create();
+    protected function generate_site_certificates_zip(
+        ?callable $zipfactory = null,
+        ?callable $requestdirfactory = null
+    ): ?array {
+        return certificate::generate_all_for_site_zip($zipfactory, $requestdirfactory);
     }
 
     /**
@@ -130,7 +134,7 @@ class generate_site_certificates_download_task extends adhoc_task {
             $url = moodle_url::make_pluginfile_url(
                 $file->get_contextid(),
                 'mod_customcert',
-                certificate_download_service::SITE_DOWNLOAD_FILEAREA,
+                certificate::SITE_DOWNLOAD_FILEAREA,
                 $file->get_itemid(),
                 '/',
                 $file->get_filename(),

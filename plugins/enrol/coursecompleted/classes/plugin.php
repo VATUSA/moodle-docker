@@ -38,7 +38,7 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
      * Returns localised name of enrol instance
      *
      * @param object $instance (null is accepted too)
-     * @return string Name of instance
+     * @return string
      */
     public function get_instance_name($instance) {
         $tmp = is_null($instance) ? 'unknown' : $instance->customint1;
@@ -54,7 +54,6 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
             );
             return get_string('aftercourse', 'enrol_coursecompleted', $name);
         }
-
         return get_string('coursedeleted', '', $tmp);
     }
 
@@ -76,35 +75,29 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
                 $arr[] = new pix_icon('icon', get_string('aftercourse', 'enrol_coursecompleted', $name), 'enrol_coursecompleted');
             }
         }
-
         return $arr;
     }
 
     /**
      * Returns optional enrolment instance description text.
      *
-     * @param object $instance Instance
+     * @param object $instance
      * @return string short html text
      */
     public function get_description_text($instance) {
         $id = $instance->customint1;
-        return "Enrolment by completion of course with id {$id}";
+        return "Enrolment by completion of course with id $id";
     }
 
     /**
      * Add information for people who want to enrol.
      *
-     * @param stdClass $instance Instance
+     * @param stdClass $instance
      * @return string html text, usually a form in a text box
      */
     public function enrol_page_hook(stdClass $instance) {
-        global $OUTPUT, $USER;
+        global $OUTPUT;
         if (!$this->is_active($instance)) {
-            return '';
-        }
-
-        // Do not promise enrolment to users who would be skipped by the group filter.
-        if (!$this->passes_group_filter($instance, (int)$USER->id)) {
             return '';
         }
 
@@ -126,7 +119,6 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
                 $i++;
             }
         }
-
         $name = $formatter->format_string(
             get_course($instance->customint1)->fullname,
             context: context_course::instance($instance->customint1)
@@ -135,7 +127,7 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
             [
                 'coursetitle' => $name,
                 'courseurl' => new moodle_url('/course/view.php', ['id' => $instance->customint1]),
-                'hasdata' => count($data) > 1,
+                'hasdata' => count($data) >= 2,
                 'items' => $data,
             ];
         $str = $OUTPUT->render_from_template('enrol_coursecompleted/learnpath', $rdata);
@@ -145,7 +137,7 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
     /**
      * Gets an array of the user enrolment actions
      *
-     * @param \course_enrolment_manager $manager Manager
+     * @param \course_enrolment_manager $manager
      * @param stdClass $ue A user enrolment object
      * @return array An array of user_enrolment_actions
      */
@@ -160,21 +152,19 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
                 ['class' => 'originlink', 'rel' => $ue->id]
             );
         }
-
         return $actions;
     }
 
     /**
      * Returns edit icons for the page with list of instances
-     * @param stdClass $instance Instance
-     * @return array of action icons
+     * @param stdClass $instance
+     * @return array
      */
     public function get_action_icons(stdClass $instance) {
         global $OUTPUT;
         if ($instance->enrol !== 'coursecompleted') {
             throw new coding_exception('invalid enrol instance!');
         }
-
         $context = context_course::instance($instance->courseid);
         $icons = [];
         if (has_capability('enrol/coursecompleted:enrolpast', $context)) {
@@ -182,23 +172,21 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
             $icon = new pix_icon('t/enrolusers', get_string('enrolusers', 'enrol_manual'), 'core', ['class' => 'iconsmall']);
             $icons[] = $OUTPUT->action_icon($managelink, $icon);
         }
-
         return array_merge(parent::get_action_icons($instance), $icons);
     }
 
     /**
      * Restore instance and map settings.
      *
-     * @param \restore_enrolments_structure_step $step Restore step
-     * @param stdClass $data Data to restore
-     * @param stdClass $course Course
-     * @param int $oldid Old id
+     * @param \restore_enrolments_structure_step $step
+     * @param stdClass $data
+     * @param stdClass $course
+     * @param int $oldid
      */
-    public function restore_instance(\restore_enrolments_structure_step $step, stdClass $data, $course, $oldid): void {
+    public function restore_instance(\restore_enrolments_structure_step $step, stdClass $data, $course, $oldid) {
         global $DB;
         if ($step->get_task()->get_target() == backup::TARGET_NEW_COURSE) {
-            $instanceid = $this->add_instance($course, (array)$data);
-            $step->set_mapping('enrol', $oldid, $instanceid);
+            $merge = false;
         } else {
             $merge = [
                 'courseid' => $course->id,
@@ -206,24 +194,27 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
                 'roleid' => $data->roleid,
                 'customint1' => $data->customint1,
             ];
-            if ($instances = $DB->get_records('enrol', $merge, 'id')) {
-                $instance = reset($instances);
-                $step->set_mapping('enrol', $oldid, $instance->id);
-            }
         }
+        if ($merge && $instances = $DB->get_records('enrol', $merge, 'id')) {
+            $instance = reset($instances);
+            $instanceid = $instance->id;
+        } else {
+            $instanceid = $this->add_instance($course, (array)$data);
+        }
+        $step->set_mapping('enrol', $oldid, $instanceid);
     }
 
     /**
      * Enrol user into course via enrol instance.
      *
-     * @param stdClass $instance Instance
-     * @param int $userid User id
+     * @param stdClass $instance
+     * @param int $userid
      * @param int $roleid optional role id
      * @param int $timestart 0 means unknown
      * @param int $timeend 0 means forever
      * @param int $status default to ENROL_USER_ACTIVE for new enrolments, no change by default in updates
      * @param bool $recovergrades restore grade history
-     * @return void Nothing
+     * @return void
      */
     public function enrol_user(
         stdClass $instance,
@@ -233,86 +224,25 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
         $timeend = 0,
         $status = null,
         $recovergrades = null
-    ): void {
-        global $CFG, $DB;
+    ) {
+        global $DB;
         if ($this->is_active($instance)) {
-            $userid = (int)$userid;
-
-            // Group filter: skip users who do not belong to one of the selected source-course groups.
-            if (!$this->passes_group_filter($instance, $userid)) {
-                return;
-            }
-
             // We ignore the role, timestart, timeend and status parameters and fall back on the instance settings.
             $roleid = $instance->roleid ?? $this->get_config('roleid');
-            $context1 = context_course::instance($instance->customint1, IGNORE_MISSING);
-            $context2 = context_course::instance($instance->courseid, IGNORE_MISSING);
-            if ($DB->record_exists('role', ['id' => $roleid]) && $context1 && $context2) {
+            if (
+                $DB->record_exists('role', ['id' => $roleid]) &&
+                context_course::instance($instance->customint1, IGNORE_MISSING) &&
+                context_course::instance($instance->courseid, IGNORE_MISSING)
+            ) {
                 $timestart = time();
                 $timeend = 0;
                 if (isset($instance->customint4) && $instance->customint4 > 0) {
                     $timestart = $instance->customint4;
                 }
-
                 if (isset($instance->enrolperiod) && $instance->enrolperiod > 0) {
                     $timeend = $timestart + $instance->enrolperiod;
                 }
-
                 parent::enrol_user($instance, $userid, $roleid, $timestart, $timeend, $status, $recovergrades);
-                // Handle welcome message.
-                if ($instance->customint2 != ENROL_DO_NOT_SEND_EMAIL) {
-                    $course = get_course($instance->customint1);
-                    $formatter = \core\di::get(\core\formatting::class);
-                    $a = new stdClass();
-                    $a->completed = $formatter->format_string($course->fullname, context: $context1);
-                    if ($instance->customtext1 == '') {
-                        $message = get_string('welcometocourse', 'enrol_coursecompleted', $a);
-                    } else {
-                        $key = ['{$a->completed}'];
-                        $value = [$a->completed];
-                        $message = str_replace($key, $value, $instance->customtext1);
-                    }
-
-                    $this->send_course_welcome_message_to_user(
-                        instance: $instance,
-                        userid: $userid,
-                        sendoption: (int)$instance->customint2,
-                        message: $message,
-                        roleid: (int)$roleid,
-                    );
-                }
-
-                // Keep the user in a group when needed.
-                if ($instance->customint3 > 0) {
-                    require_once($CFG->dirroot . '/group/lib.php');
-                    $groups = groups_get_user_groups((int)$instance->customint1, $userid);
-                    foreach ($groups as $group) {
-                        foreach ($group as $sub) {
-                            $groupnamea = groups_get_group_name($sub);
-                            $groupnameb = groups_get_group_by_name($instance->courseid, $groupnamea);
-                            if ($groupnameb) {
-                                groups_add_member($groupnameb, $userid);
-                            }
-                        }
-                    }
-                }
-
-                // Try unenrol the user from the completed course.
-                if ($instance->customint5 > 0) {
-                    $page = new moodle_page();
-                    require_once($CFG->dirroot . '/enrol/locallib.php');
-                    $course = get_course($instance->customint1);
-                    $cem = new \course_enrolment_manager($page, $course);
-                    $enrols = $cem->get_user_enrolments($userid);
-
-                    foreach ($enrols as $enrol) {
-                        $plugin = enrol_get_plugin($enrol->enrolmentinstance->enrol);
-                        $sourceinstance = $DB->get_record('enrol', ['id' => $enrol->enrolid], '*', MUST_EXIST);
-                        if ($plugin->allow_unenrol_user($sourceinstance, $enrol)) {
-                            $plugin->unenrol_user($sourceinstance, $userid);
-                        }
-                    }
-                }
             } else {
                 debugging('Role does not exist', DEBUG_DEVELOPER);
             }
@@ -322,13 +252,13 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
     /**
      * Restore user enrolment.
      *
-     * @param \restore_enrolments_structure_step $step Restore step`
-     * @param stdClass $data Ignored data
-     * @param stdClass $instance Instance
-     * @param int $userid User id
-     * @param int $oldstatus Old statis
+     * @param \restore_enrolments_structure_step $step
+     * @param stdClass $data
+     * @param stdClass $instance
+     * @param int $userid
+     * @param int $oldstatus
      */
-    public function restore_user_enrolment(\restore_enrolments_structure_step $step, $data, $instance, $userid, $oldstatus): void {
+    public function restore_user_enrolment(\restore_enrolments_structure_step $step, $data, $instance, $userid, $oldstatus) {
         if ($step->get_task()->get_target() == backup::TARGET_NEW_COURSE) {
             $this->enrol_user($instance, $userid);
         }
@@ -338,7 +268,7 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
      * Is it possible to add enrol instance via standard UI?
      *
      * @param int $courseid id of the course to add the instance to
-     * @return bool if user can add instance to course
+     * @return boolean
      */
     public function can_add_instance($courseid) {
         return has_capability('enrol/coursecompleted:manage', context_course::instance($courseid));
@@ -347,8 +277,8 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
     /**
      * Is it possible to delete enrol instance via standard UI?
      *
-     * @param object $instance Instance
-     * @return bool if user can delete instance
+     * @param object $instance
+     * @return bool
      */
     public function can_delete_instance($instance) {
         return has_capability('enrol/coursecompleted:manage', context_course::instance($instance->courseid));
@@ -357,8 +287,8 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
     /**
      * Is it possible to hide/show enrol instance via standard UI?
      *
-     * @param stdClass $instance Instance
-     * @return bool True is user can enrol via UI
+     * @param stdClass $instance
+     * @return bool
      */
     public function can_hide_show_instance($instance): bool {
         return has_capability('enrol/coursecompleted:manage', context_course::instance($instance->courseid));
@@ -396,7 +326,7 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
 
     /**
      * Execute synchronisation.
-     * @param progress_trace $trace Trace progress
+     * @param progress_trace $trace
      * @return int exit code, 0 means ok
      */
     public function sync(progress_trace $trace): int {
@@ -407,7 +337,7 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
     /**
      * We are a good plugin and don't invent our own UI/validation code path.
      *
-     * @return bool True
+     * @return bool
      */
     public function use_standard_editing_ui(): bool {
         return true;
@@ -416,22 +346,29 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
     /**
      * Add elements to the edit instance form.
      *
-     * @param stdClass $instance Instance
-     * @param \MoodleQuickForm $mform Quick form
-     * @param context $context Context
+     * @param stdClass $instance
+     * @param \MoodleQuickForm $mform
+     * @param context $context
+     * @return bool
      */
-    public function edit_instance_form($instance, \MoodleQuickForm $mform, $context): void {
-        global $CFG;
+    public function edit_instance_form($instance, \MoodleQuickForm $mform, $context) {
         $plugin = 'enrol_coursecompleted';
         $options = [ENROL_INSTANCE_ENABLED => get_string('yes'), ENROL_INSTANCE_DISABLED => get_string('no')];
         $mform->addElement('select', 'status', get_string('enabled', 'admin'), $options);
         $mform->setDefault('status', $this->get_config('status'));
 
-        $role = $instance->roleid ?? $this->get_config('roleid');
-        $start = isset($instance->customint1) ? get_course($instance->customint1)->startdate : time();
-
+        $role = $this->get_config('roleid');
+        $start = time();
+        if ($instance) {
+            if (isset($instance->roleid)) {
+                $role = $instance->roleid;
+            }
+            if (isset($instance->customint1)) {
+                $start = get_course($instance->customint1)->startdate;
+            }
+        }
         $roles = get_default_enrol_roles($context, $role);
-        $mform->addElement('select', 'roleid', get_string('assignrole', $plugin), $roles);
+        $mform->addElement('select', 'roleid', get_string('assignrole', 'enrol_fee'), $roles);
         $mform->setDefault('roleid', $this->get_config('roleid'));
 
         $arr = ['optional' => true, 'defaulttime' => $start];
@@ -447,35 +384,6 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
         $mform->addElement('course', 'customint1', get_string('course'), $conditions);
         $mform->addRule('customint1', get_string('required'), 'required', null, 'client');
         $mform->addHelpButton('customint1', 'compcourse', $plugin);
-
-        // Group filter: restrict auto-enrolment to members of the chosen groups in the completed course.
-        // The list is loaded by AJAX from the course selected above; already-selected groups are preloaded.
-        $preopts = [];
-        $selectedgroups = [];
-        if (!empty($instance->customtext2)) {
-            require_once($CFG->dirroot . '/group/lib.php');
-            $selectedgroups = json_decode($instance->customtext2) ?: [];
-            foreach ($selectedgroups as $gid) {
-                $gname = groups_get_group_name((int)$gid);
-                if ($gname !== false) {
-                    $preopts[(int)$gid] = $gname;
-                }
-            }
-        }
-
-        $mform->addElement(
-            'autocomplete',
-            'groupfilter',
-            get_string('groupfilter', $plugin),
-            $preopts,
-            [
-                'multiple' => true,
-                'ajax' => 'enrol_coursecompleted/groupselector',
-                'noselectionstring' => get_string('groupfilter_all', $plugin),
-            ]
-        );
-        $mform->setDefault('groupfilter', $selectedgroups);
-        $mform->addHelpButton('groupfilter', 'groupfilter', $plugin);
 
         $mform->addElement('advcheckbox', 'customint5', get_string('unenrol', 'enrol'), get_string('tryunenrol', $plugin));
         $mform->addHelpButton('customint5', 'tryunenrol', $plugin);
@@ -517,70 +425,30 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
 
     /**
      * Add new instance of enrol plugin.
-     * @param object $course Course
-     * @param array|null $fields Fields
+     * @param object $course
+     * @param array|null $fields
      * @return int id of new instance, null if can not be created
      */
     public function add_instance($course, ?array $fields = null): int {
-        if ($fields !== null) {
+        if ($fields) {
             if (!isset($fields['customint2'])) {
                 $fields['customint2'] = $this->get_config('welcome', 1);
             }
-
             if (!isset($fields['customint3'])) {
                 $fields['customint3'] = $this->get_config('keepgroup', 1);
             }
-
-            $fields['customtext2'] = self::encode_groupfilter($fields['groupfilter'] ?? []);
-            unset($fields['groupfilter']);
         }
-
         return parent::add_instance($course, $fields);
     }
 
     /**
-     * Encode the selected group ids into the JSON stored in customtext2.
-     *
-     * @param mixed $value array of group ids from the form (or anything falsy)
-     * @return string JSON array of ints ("[]" when none)
-     */
-    protected static function encode_groupfilter($value): string {
-        $arr = is_array($value) ? array_values(array_filter(array_map(intval(...), $value))) : [];
-        return json_encode($arr);
-    }
-
-    /**
-     * Whether a user passes the group filter of an instance.
-     *
-     * When groups are selected (customtext2) the user must belong to at least one of them in the
-     * completed course. No filter set = everyone passes. Only the user's own membership is checked,
-     * so no hidden-group information about other users is revealed.
-     *
-     * @param stdClass $instance Enrol instance
-     * @param int $userid User id
-     * @return bool True when the user may be enrolled
-     */
-    public function passes_group_filter(stdClass $instance, int $userid): bool {
-        global $CFG;
-        $groupids = json_decode($instance->customtext2);
-        if (!is_array($groupids) || $groupids === []) {
-            return true;
-        }
-        require_once($CFG->dirroot . '/group/lib.php');
-        $usergroups = groups_get_user_groups((int)$instance->customint1, $userid)[0] ?? [];
-        return array_intersect(array_map(intval(...), $groupids), array_map(intval(...), $usergroups)) !== [];
-    }
-
-
-    /**
      * Update instance of enrol plugin.
      *
-     * @param stdClass $instance Instance
+     * @param stdClass $instance
      * @param stdClass $data modified instance fields
-     * @return bool True if updated
+     * @return boolean
      */
     public function update_instance($instance, $data) {
-        $data->customtext2 = self::encode_groupfilter($data->groupfilter ?? []);
         $update = parent::update_instance($instance, $data);
         $hook = new \core_enrol\hook\after_enrol_instance_status_updated(enrolinstance: $instance, newstatus: (int)$data->status);
         \core\di::get(\core\hook\manager::class)->dispatch($hook);
@@ -598,9 +466,11 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
      */
     public function edit_instance_validation($data, $files, $instance, $context): array {
         $errors = [];
-        // Minimum duration of a course is one hour.
-        if (!empty($data['enrolenddate']) && $data['enrolenddate'] <= $data['enrolstartdate'] + HOURSECS) {
-            $errors['enrolenddate'] = get_string('enrolenddaterror', 'enrol_coursecompleted');
+        if (!empty($data['enrolenddate'])) {
+            // Minimum duration of a course is one hour.
+            if ($data['enrolenddate'] <= $data['enrolstartdate'] + HOURSECS) {
+                $errors['enrolenddate'] = get_string('enrolenddaterror', 'enrol_fee');
+            }
         }
 
         if (
@@ -609,84 +479,87 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
         ) {
             $errors['customint1'] = get_string('error_nonexistingcourse', 'tool_generator');
         }
-
         return $errors;
     }
 
     /**
      * Build (possible) coursepath
      *
-     * @param stdClass $instance Instance
-     * @return array $items Children and Parents
+     * @param stdClass $instance
+     * @return array $items
      */
     private function build_course_path(stdClass $instance): array {
-        $parents = $this->search_parents((int)$instance->customint1);
-        $children = $this->search_children((int)$instance->courseid);
+        $parents = $this->search_parents($instance->customint1);
+        $children = $this->search_children($instance->courseid);
         return array_unique(array_merge($parents, $children));
     }
 
     /**
      * Search parents
      *
-     * @param int $courseid Course id
-     * @param int $level Level we are
-     * @return array found items
+     * @param int $id
+     * @param int $level
+     * @return array items
      */
-    private function search_parents(int $courseid, int $level = 1): array {
+    private function search_parents($id, $level = 1): array {
         global $DB;
-        $arr = [$courseid];
+        $arr = [$id];
         if ($level < 5) {
             $level++;
-            $params = ['enrol' => 'coursecompleted', 'courseid' => $courseid];
+            $params = ['enrol' => 'coursecompleted', 'courseid' => $id];
             if ($parent = $DB->get_field('enrol', 'customint1', $params, IGNORE_MULTIPLE)) {
-                $arr = array_merge($this->search_parents((int)$parent, $level), $arr);
+                $arr = array_merge($this->search_parents($parent, $level), $arr);
             }
         }
-
         return $arr;
     }
 
     /**
      * Search children
      *
-     * @param int $courseid Course id
-     * @param int $level Level
-     * @return array found items
+     * @param int $id
+     * @param int $level
+     * @return array items
      */
-    private function search_children(int $courseid, int $level = 1): array {
+    private function search_children($id, $level = 1): array {
         global $DB;
-        $arr = [$courseid];
+        $arr = [$id];
         if ($level < 5) {
             $level++;
-            $params = ['enrol' => 'coursecompleted', 'customint1' => $courseid];
+            $params = ['enrol' => 'coursecompleted', 'customint1' => $id];
             if ($child = $DB->get_field('enrol', 'courseid', $params, IGNORE_MULTIPLE)) {
-                $arr = array_merge($arr, $this->search_children((int)$child, $level));
+                $arr = array_merge($arr, $this->search_children($child, $level));
             }
         }
-
         return $arr;
     }
 
     /**
      * Is this instance active?
      *
-     * @param stdClass $instance Instance
-     * @return bool true is active
+     * @param stdClass $instance
+     * @return bool
      */
     private function is_active($instance): bool {
-        $now = time();
-        if ($instance->enrolstartdate && $instance->enrolstartdate > $now) {
+        $time = time();
+        $start = is_null($instance->enrolstartdate) ? 0 : $instance->enrolstartdate;
+        if ($start > $time) {
             return false;
         }
-
-        return !($instance->enrolenddate && $instance->enrolenddate < $now);
+        $end = is_null($instance->enrolenddate) ? 0 : $instance->enrolenddate;
+        if ($end != 0 && $end < $time) {
+            // Past enrolment.
+            return false;
+        }
+        return true;
     }
 
     /**
-     * Has bulk operations.
+     * Returns true if the plugin has one or more bulk operations that can be performed on
+     * user enrolments.
      *
-     * @param \course_enrolment_manager $manager Manager
-     * @return bool True if bulk operations
+     * @param \course_enrolment_manager $manager
+     * @return bool
      */
     public function has_bulk_operations(\course_enrolment_manager $manager): bool {
         $instances = $manager->get_enrolment_instances();
@@ -696,14 +569,13 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
                 $return = true;
             }
         }
-
         return $return;
     }
 
     /**
      * The enrol plugin has bulk operations that can be performed.
-     * @param \course_enrolment_manager $manager Manager
-     * @return array of bulk operations
+     * @param \course_enrolment_manager $manager
+     * @return array
      */
     public function get_bulk_operations(\course_enrolment_manager $manager): array {
         $context = $manager->get_context();
@@ -712,19 +584,17 @@ class enrol_coursecompleted_plugin extends enrol_plugin {
             if (has_capability("enrol/coursecompleted:manage", $context)) {
                 $bulkoperations['editselectedusers'] = new \enrol_coursecompleted\bulkedit($manager, $this);
             }
-
             if (has_capability("enrol/coursecompleted:unenrol", $context)) {
                 $bulkoperations['deleteselectedusers'] = new \enrol_coursecompleted\bulkdelete($manager, $this);
             }
         }
-
         return $bulkoperations;
     }
 
     /**
      * Get all candidates for an enrolment.
-     * @param int $courseid Course id
-     * @return array of candidates for enrolment
+     * @param int $courseid
+     * @return array
      */
     public static function get_candidates(int $courseid): array {
         global $DB;

@@ -22,21 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_coursename;
-
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element as base_element;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\preparable_form_interface;
-use customcertelement_coursename\coursename_payload;
-use mod_customcert\element\stylable_payload;
-use mod_customcert\element_helper;
-use mod_customcert\service\element_renderer;
-use MoodleQuickForm;
-use pdf;
-use stdClass;
 
 /**
  * The customcert element coursename's core interaction API.
@@ -45,68 +31,81 @@ use stdClass;
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    preparable_form_interface,
-    renderable_element_interface
-{
+class element extends \mod_customcert\element {
     /**
      * The course short name.
      */
-    public const int COURSE_SHORT_NAME = 1;
+    const COURSE_SHORT_NAME = 1;
 
     /**
      * The course fullname.
      */
-    public const int COURSE_FULL_NAME = 2;
+    const COURSE_FULL_NAME = 2;
 
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
+    /**
+     * This function renders the form elements when adding a customcert element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function render_form_elements($mform) {
+        // The course name display options.
         $mform->addElement(
             'select',
             'coursenamedisplay',
             get_string('coursenamedisplay', 'customcertelement_coursename'),
             self::get_course_name_display_options()
         );
-        $mform->addHelpButton('coursenamedisplay', 'coursenamedisplay', 'customcertelement_coursename');
         $mform->setType('coursenamedisplay', PARAM_INT);
+        $mform->addHelpButton('coursenamedisplay', 'coursenamedisplay', 'customcertelement_coursename');
 
-        element_helper::render_common_form_elements($mform, $this->showposxy);
+        parent::render_form_elements($mform);
     }
 
     /**
-     * Preselects the stored course name display option when editing.
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
      *
-     * @param MoodleQuickForm $mform
-     * @return void
+     * @param \stdClass $data the form data
+     * @return string the text
      */
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        // Preselect the stored value if present (options populated centrally).
-        $value = $this->get_selected_display_field();
-        if ($value !== null) {
-            $mform->getElement('coursenamedisplay')->setValue($value);
+    public function save_unique_data($data) {
+        return $data->coursenamedisplay;
+    }
+
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
+        \mod_customcert\element_helper::render_content($pdf, $this, $this->get_course_name_detail());
+    }
+
+    /**
+     * Render the element in html.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     *
+     * @return string the html
+     */
+    public function render_html() {
+        return \mod_customcert\element_helper::render_html_content($this, $this->get_course_name_detail());
+    }
+
+    /**
+     * Sets the data on the form when editing an element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function definition_after_data($mform) {
+        if (!empty($this->get_data())) {
+            $element = $mform->getElement('coursenamedisplay');
+            $element->setValue($this->get_data());
         }
-    }
-
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        $payload = new coursename_payload(
-            coursenamedisplay: isset($formdata->coursenamedisplay) ? (int)$formdata->coursenamedisplay : self::COURSE_FULL_NAME,
-            style: stylable_payload::from_form($formdata),
-        );
-        $payload->validate();
-        return $payload->to_array();
-    }
-
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
-        element_helper::render_content($pdf, $this, $this->get_course_name_detail());
-    }
-
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
-        return element_helper::render_html_content($this, $this->get_course_name_detail());
+        parent::definition_after_data($mform);
     }
 
     /**
@@ -115,11 +114,13 @@ class element extends base_element implements
      * @return string
      */
     protected function get_course_name_detail(): string {
-        $courseid = element_helper::get_courseid($this->get_id());
+        $courseid = \mod_customcert\element_helper::get_courseid($this->get_id());
         $course = get_course($courseid);
-        $context = element_helper::get_context($this->get_id());
+        $context = \mod_customcert\element_helper::get_context($this->get_id());
 
-        $field = $this->get_selected_display_field() ?? self::COURSE_FULL_NAME;
+        // The name field to display.
+        $field = $this->get_data();
+        // The name value to display.
         $value = $course->fullname;
         if ($field == self::COURSE_SHORT_NAME) {
             $value = $course->shortname;
@@ -138,24 +139,5 @@ class element extends base_element implements
             self::COURSE_FULL_NAME => get_string('coursefullname', 'customcertelement_coursename'),
             self::COURSE_SHORT_NAME => get_string('courseshortname', 'customcertelement_coursename'),
         ];
-    }
-
-    /**
-     * Resolve the selected display field from stored data via the typed payload.
-     *
-     * @return int|null One of COURSE_FULL_NAME or COURSE_SHORT_NAME, or null if not set.
-     */
-    private function get_selected_display_field(): ?int {
-        $raw = $this->get_data();
-        if ($raw === null || $raw === '') {
-            return null;
-        }
-        if (is_string($raw)) {
-            $decoded = json_decode($raw, true);
-            if (is_array($decoded)) {
-                return coursename_payload::from_array($decoded)->coursenamedisplay;
-            }
-        }
-        return null;
     }
 }

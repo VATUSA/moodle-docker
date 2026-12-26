@@ -22,12 +22,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use mod_customcert\template;
-use mod_customcert\event\template_updated;
-use mod_customcert\service\element_factory;
-use mod_customcert\service\element_repository;
-use mod_customcert\service\template_repository;
-
 require_once(__DIR__ . '/../../config.php');
 
 if (!defined('AJAX_SCRIPT')) {
@@ -38,7 +32,12 @@ $tid = required_param('tid', PARAM_INT);
 $values = required_param('values', PARAM_RAW);
 $values = json_decode($values);
 
-$template = template::from_record((new template_repository())->get_by_id_or_fail($tid));
+// Make sure the template exists.
+$template = $DB->get_record('customcert_templates', ['id' => $tid], '*', MUST_EXIST);
+
+// Set the template.
+$template = new \mod_customcert\template($template);
+// Perform checks.
 if ($cm = $template->get_cm()) {
     $courseid = $cm->course;
     require_login($courseid, false, $cm);
@@ -50,22 +49,23 @@ $template->require_manage();
 // Validate the session key to prevent CSRF attacks.
 require_sesskey();
 
-$factory = element_factory::build_with_defaults();
-$elementrepo = new element_repository($factory);
-
-$contextid = $template->get_contextid();
+// Loop through the data.
 foreach ($values as $value) {
-    // Verify the element belongs to this template before updating — prevents cross-template
-    // parameter tampering where a user authorised for template A supplies element IDs from template B.
-    $elementrepo->get_for_template_or_fail($template->get_id(), (int)$value->id);
-    // Round fractional positions to the nearest integer — the DB column is INT
-    // but the JS editor may emit sub-pixel values.
-    $elementrepo->update_position(
-        (int)$value->id,
-        (int)round((float)$value->posx),
-        (int)round((float)$value->posy),
-        $contextid
-    );
+    // Verify the element belongs to this template before updating.
+    $sql = "SELECT e.id
+              FROM {customcert_elements} e
+              JOIN {customcert_pages} p ON p.id = e.pageid
+             WHERE e.id = :elementid
+               AND p.templateid = :templateid";
+    if (!$DB->record_exists_sql($sql, ['elementid' => (int) $value->id, 'templateid' => $template->get_id()])) {
+        throw new \moodle_exception('invalidrequest');
+    }
+    $element = new stdClass();
+    $element->id = $value->id;
+    $element->posx = $value->posx;
+    $element->posy = $value->posy;
+    $DB->update_record('customcert_elements', $element);
+    \mod_customcert\event\element_updated::create_from_id($element->id, $template)->trigger();
 }
 
-template_updated::create_from_template($template)->trigger();
+\mod_customcert\event\template_updated::create_from_template($template)->trigger();

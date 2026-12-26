@@ -36,17 +36,20 @@ use stdClass;
  * @category   test
  * @copyright  2026 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \mod_customcert\task\issue_certificates_task
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(\mod_customcert\task\issue_certificates_task::class)]
 final class issue_certificates_task_test extends advanced_testcase {
-    #[\Override]
+    /**
+     * Test set up.
+     */
     public function setUp(): void {
         parent::setUp();
 
         $this->resetAfterTest();
 
+        set_config('certificateexecutionperiod', 0, 'customcert');
         set_config('certificatesperrun', 100, 'customcert');
-        set_config('certificate_lastid', 0, 'customcert');
+        set_config('certificate_offset', 0, 'customcert');
         set_config('useadhoc', 0, 'customcert');
     }
 

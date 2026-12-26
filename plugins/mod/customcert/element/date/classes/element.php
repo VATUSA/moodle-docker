@@ -22,27 +22,52 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_date;
 
-use mod_customcert\element as base_element;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element\preparable_form_interface;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\stylable_payload;
 use mod_customcert\element_helper;
-use mod_customcert\service\certificate_repository;
-use MoodleQuickForm;
-use pdf;
-use restore_customcert_activity_task;
-use stdClass;
-use mod_customcert\service\element_renderer;
-use mod_customcert\element\restorable_element_interface;
 
 defined('MOODLE_INTERNAL') || die();
 
-global $CFG;
+/**
+ * Date - Course grade date
+ */
+define('CUSTOMCERT_DATE_COURSE_GRADE', '0');
+
+/**
+ * Date - Issue
+ */
+define('CUSTOMCERT_DATE_ISSUE', '-1');
+
+/**
+ * Date - Completion
+ */
+define('CUSTOMCERT_DATE_COMPLETION', '-2');
+
+/**
+ * Date - Course start
+ */
+define('CUSTOMCERT_DATE_COURSE_START', '-3');
+
+/**
+ * Date - Course end
+ */
+define('CUSTOMCERT_DATE_COURSE_END', '-4');
+
+/**
+ * Date - Current date
+ */
+define('CUSTOMCERT_DATE_CURRENT_DATE', '-5');
+
+/**
+ * Date - Enrollment start
+ */
+define('CUSTOMCERT_DATE_ENROLMENT_START', '-6');
+
+/**
+ * Date - Entrollment end
+ */
+define('CUSTOMCERT_DATE_ENROLMENT_END', '-7');
+
 require_once($CFG->dirroot . '/lib/grade/constants.php');
 
 /**
@@ -52,53 +77,29 @@ require_once($CFG->dirroot . '/lib/grade/constants.php');
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    preparable_form_interface,
-    renderable_element_interface,
-    restorable_element_interface
-{
-    /** @var string Course grade date identifier. */
-    public const string DATE_COURSE_GRADE = '0';
-
-    /** @var string Issue date identifier. */
-    public const string DATE_ISSUE = '-1';
-
-    /** @var string Completion date identifier. */
-    public const string DATE_COMPLETION = '-2';
-
-    /** @var string Course start date identifier. */
-    public const string DATE_COURSE_START = '-3';
-
-    /** @var string Course end date identifier. */
-    public const string DATE_COURSE_END = '-4';
-
-    /** @var string Current date identifier. */
-    public const string DATE_CURRENT_DATE = '-5';
-
-    /** @var string Enrolment start date identifier. */
-    public const string DATE_ENROLMENT_START = '-6';
-
-    /** @var string Enrolment end date identifier. */
-    public const string DATE_ENROLMENT_END = '-7';
-
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
+class element extends \mod_customcert\element {
+    /**
+     * This function renders the form elements when adding a customcert element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function render_form_elements($mform) {
         global $CFG, $COURSE;
 
+        // Get the possible date options.
         $dateoptions = [];
-        $dateoptions[self::DATE_ISSUE] = get_string('issueddate', 'customcertelement_date');
-        $dateoptions[self::DATE_CURRENT_DATE] = get_string('currentdate', 'customcertelement_date');
+        $dateoptions[CUSTOMCERT_DATE_ISSUE] = get_string('issueddate', 'customcertelement_date');
+        $dateoptions[CUSTOMCERT_DATE_CURRENT_DATE] = get_string('currentdate', 'customcertelement_date');
         $completionenabled = $CFG->enablecompletion && ($COURSE->id == SITEID || $COURSE->enablecompletion);
         if ($completionenabled) {
-            $dateoptions[self::DATE_COMPLETION] = get_string('completiondate', 'customcertelement_date');
+            $dateoptions[CUSTOMCERT_DATE_COMPLETION] = get_string('completiondate', 'customcertelement_date');
         }
-        $dateoptions[self::DATE_ENROLMENT_START] = get_string('enrolmentstartdate', 'customcertelement_date');
-        $dateoptions[self::DATE_ENROLMENT_END] = get_string('enrolmentenddate', 'customcertelement_date');
-        $dateoptions[self::DATE_COURSE_START] = get_string('coursestartdate', 'customcertelement_date');
-        $dateoptions[self::DATE_COURSE_END] = get_string('courseenddate', 'customcertelement_date');
-        $dateoptions[self::DATE_COURSE_GRADE] = get_string('coursegradedate', 'customcertelement_date');
-        $dateoptions = $dateoptions + element_helper::get_grade_items($COURSE);
+        $dateoptions[CUSTOMCERT_DATE_ENROLMENT_START] = get_string('enrolmentstartdate', 'customcertelement_date');
+        $dateoptions[CUSTOMCERT_DATE_ENROLMENT_END] = get_string('enrolmentenddate', 'customcertelement_date');
+        $dateoptions[CUSTOMCERT_DATE_COURSE_START] = get_string('coursestartdate', 'customcertelement_date');
+        $dateoptions[CUSTOMCERT_DATE_COURSE_END] = get_string('courseenddate', 'customcertelement_date');
+        $dateoptions[CUSTOMCERT_DATE_COURSE_GRADE] = get_string('coursegradedate', 'customcertelement_date');
+        $dateoptions = $dateoptions + \mod_customcert\element_helper::get_grade_items($COURSE);
 
         $mform->addElement('select', 'dateitem', get_string('dateitem', 'customcertelement_date'), $dateoptions);
         $mform->addHelpButton('dateitem', 'dateitem', 'customcertelement_date');
@@ -111,46 +112,71 @@ class element extends base_element implements
         );
         $mform->addHelpButton('dateformat', 'dateformat', 'customcertelement_date');
 
-        element_helper::render_common_form_elements($mform, $this->showposxy);
+        parent::render_form_elements($mform);
     }
 
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        return array_merge(
-            [
-                'dateitem' => (string)($formdata->dateitem ?? ''),
-                'dateformat' => (string)($formdata->dateformat ?? ''),
-            ],
-            stylable_payload::from_form($formdata)->to_array(),
-        );
+    /**
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
+     *
+     * @param \stdClass $data the form data
+     * @return string the json encoded array
+     */
+    public function save_unique_data($data) {
+        // Array of data we will be storing in the database.
+        $arrtostore = [
+            'dateitem' => $data->dateitem,
+            'dateformat' => $data->dateformat,
+        ];
+
+        // Encode these variables before saving into the DB.
+        return json_encode($arrtostore);
     }
 
-
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
         global $DB;
 
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
             return;
         }
 
-        $courseid = element_helper::get_courseid($this->id);
+        $courseid = \mod_customcert\element_helper::get_courseid($this->id);
 
+        // Decode the information stored in the database.
         $dateinfo = json_decode($this->get_data());
         $dateitem = $dateinfo->dateitem;
         $dateformat = $dateinfo->dateformat;
 
+        // If we are previewing this certificate then just show a demonstration date.
         if ($preview) {
             $date = time();
         } else {
-            $customcert = (new certificate_repository())->get_by_page_id_or_fail($this->get_pageid());
-            $issue = element_helper::get_issue_for_rendering((int)$customcert->id, (int)$user->id);
+            // Get the page.
+            $page = $DB->get_record('customcert_pages', ['id' => $this->get_pageid()], '*', MUST_EXIST);
+            // Get the customcert this page belongs to.
+            $customcert = $DB->get_record('customcert', ['templateid' => $page->templateid], '*', MUST_EXIST);
+            // Now we can get the issue for this user.
+            $issue = $DB->get_record(
+                'customcert_issues',
+                ['userid' => $user->id, 'customcertid' => $customcert->id],
+                '*',
+                IGNORE_MULTIPLE
+            );
 
-            if ($dateitem == self::DATE_ISSUE) {
+            if ($dateitem == CUSTOMCERT_DATE_ISSUE) {
                 $date = $issue->timecreated;
-            } else if ($dateitem == self::DATE_CURRENT_DATE) {
+            } else if ($dateitem == CUSTOMCERT_DATE_CURRENT_DATE) {
                 $date = time();
-            } else if ($dateitem == self::DATE_COMPLETION) {
+            } else if ($dateitem == CUSTOMCERT_DATE_COMPLETION) {
+                // Get the last completion date.
                 $sql = "SELECT MAX(c.timecompleted) as timecompleted
                           FROM {course_completions} c
                          WHERE c.userid = :userid
@@ -160,7 +186,8 @@ class element extends base_element implements
                         $date = $timecompleted->timecompleted;
                     }
                 }
-            } else if ($dateitem == self::DATE_ENROLMENT_START) {
+            } else if ($dateitem == CUSTOMCERT_DATE_ENROLMENT_START) {
+                // Get the enrolment start date.
                 $sql = "SELECT ue.timestart FROM {enrol} e JOIN {user_enrolments} ue ON ue.enrolid = e.id
                          WHERE e.courseid = :courseid
                            AND ue.userid = :userid";
@@ -171,7 +198,8 @@ class element extends base_element implements
                         $date = $timestart->timecreated;
                     }
                 }
-            } else if ($dateitem == self::DATE_ENROLMENT_END) {
+            } else if ($dateitem == CUSTOMCERT_DATE_ENROLMENT_END) {
+                // Get the enrolment end date.
                 $sql = "SELECT ue.timeend FROM {enrol} e JOIN {user_enrolments} ue ON ue.enrolid = e.id
                          WHERE e.courseid = :courseid
                            AND ue.userid = :userid";
@@ -180,30 +208,30 @@ class element extends base_element implements
                         $date = $timeend->timeend;
                     }
                 }
-            } else if ($dateitem == self::DATE_COURSE_START) {
+            } else if ($dateitem == CUSTOMCERT_DATE_COURSE_START) {
                 $date = $DB->get_field('course', 'startdate', ['id' => $courseid]);
-            } else if ($dateitem == self::DATE_COURSE_END) {
+            } else if ($dateitem == CUSTOMCERT_DATE_COURSE_END) {
                 $date = $DB->get_field('course', 'enddate', ['id' => $courseid]);
             } else {
-                if ($dateitem == self::DATE_COURSE_GRADE) {
-                    $grade = element_helper::get_course_grade_info(
+                if ($dateitem == CUSTOMCERT_DATE_COURSE_GRADE) {
+                    $grade = \mod_customcert\element_helper::get_course_grade_info(
                         $courseid,
                         GRADE_DISPLAY_TYPE_DEFAULT,
-                        (int)$user->id
+                        $user->id
                     );
                 } else if (strpos($dateitem, 'gradeitem:') === 0) {
-                    $gradeitemid = (int)substr($dateitem, 10);
-                    $grade = element_helper::get_grade_item_info(
+                    $gradeitemid = substr($dateitem, 10);
+                    $grade = \mod_customcert\element_helper::get_grade_item_info(
                         $gradeitemid,
-                        GRADE_DISPLAY_TYPE_DEFAULT,
-                        (int)$user->id,
+                        $dateitem,
+                        $user->id,
                         $courseid
                     );
                 } else {
-                    $grade = element_helper::get_mod_grade_info(
-                        (int)$dateitem,
+                    $grade = \mod_customcert\element_helper::get_mod_grade_info(
+                        $dateitem,
                         GRADE_DISPLAY_TYPE_DEFAULT,
-                        (int)$user->id,
+                        $user->id,
                         $courseid
                     );
                 }
@@ -214,78 +242,84 @@ class element extends base_element implements
             }
         }
 
+        // Ensure that a date has been set.
         if (!empty($date)) {
-            $content = element_helper::get_date_format_string((int)$date, (string)$dateformat);
-            if ($renderer) {
-                $renderer->render_content($this, $content);
-            } else {
-                element_helper::render_content($pdf, $this, $content);
-            }
-        }
-    }
-
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
-        if (empty($this->get_data())) {
-            return '';
-        }
-
-        $payload = $this->get_payload();
-        $dateformat = $payload['dateformat'] ?? '';
-
-        $content = element_helper::get_date_format_string(time(), (string)$dateformat);
-        if ($renderer) {
-            return (string) $renderer->render_content($this, $content);
-        }
-
-        return element_helper::render_html_content($this, $content);
-    }
-
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        if (!empty($this->get_data())) {
-            $payload = $this->get_payload();
-
-            if (isset($payload['dateitem'])) {
-                $mform->getElement('dateitem')->setValue($payload['dateitem']);
-            }
-
-            if (isset($payload['dateformat'])) {
-                $mform->getElement('dateformat')->setValue($payload['dateformat']);
-            }
+            \mod_customcert\element_helper::render_content($pdf, $this, element_helper::get_date_format_string($date, $dateformat));
         }
     }
 
     /**
-     * Remaps the stored date item to the restored course module or grade item.
+     * Render the element in html.
      *
-     * A 'gradeitem:<id>' value is mapped as a grade item and any other value as a course module id.
-     * Values with no mapping, such as the negative date constants, are left unchanged.
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
      *
-     * @param restore_customcert_activity_task $restore
+     * @return string the html
      */
-    #[\Override]
-    public function after_restore_from_backup(restore_customcert_activity_task $restore): void {
-        global $DB;
-
-        $data = $this->get_payload();
-        if (empty($data) || empty($data['dateitem'])) {
+    public function render_html() {
+        // If there is no element data, we have nothing to display.
+        if (empty($this->get_data())) {
             return;
         }
 
+        // Decode the information stored in the database.
+        $dateinfo = json_decode($this->get_data());
+        $dateformat = $dateinfo->dateformat;
+
+        return \mod_customcert\element_helper::render_html_content(
+            $this,
+            element_helper::get_date_format_string(time(), $dateformat)
+        );
+    }
+
+    /**
+     * Sets the data on the form when editing an element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function definition_after_data($mform) {
+        // Set the item and format for this element.
+        if (!empty($this->get_data())) {
+            $dateinfo = json_decode($this->get_data());
+
+            $element = $mform->getElement('dateitem');
+            $element->setValue($dateinfo->dateitem);
+
+            $element = $mform->getElement('dateformat');
+            $element->setValue($dateinfo->dateformat);
+        }
+
+        parent::definition_after_data($mform);
+    }
+
+    /**
+     * This function is responsible for handling the restoration process of the element.
+     *
+     * We will want to update the course module the date element is pointing to as it will
+     * have changed in the course restore.
+     *
+     * @param \restore_customcert_activity_task $restore
+     */
+    public function after_restore($restore) {
+        global $DB;
+
+        $dateinfo = json_decode($this->get_data());
+
         $isgradeitem = false;
-        $oldid = $data['dateitem'];
-        if (str_starts_with($data['dateitem'], 'gradeitem:')) {
+        $oldid = $dateinfo->dateitem;
+        if (str_starts_with($dateinfo->dateitem, 'gradeitem:')) {
             $isgradeitem = true;
-            $oldid = str_replace('gradeitem:', '', $data['dateitem']);
+            $oldid = str_replace('gradeitem:', '', $dateinfo->dateitem);
         }
 
         $itemname = $isgradeitem ? 'grade_item' : 'course_module';
-        // Use the restore task mapping API instead of restore_dbops to allow unit testing without temp tables.
-        $newid = $restore->get_mappingid($itemname, (int)$oldid);
-        if ($newid) {
-            $data['dateitem'] = ($isgradeitem ? 'gradeitem:' : '') . $newid;
-            $DB->set_field('customcert_elements', 'data', json_encode($data), ['id' => $this->get_id()]);
+        if ($newitem = \restore_dbops::get_backup_ids_record($restore->get_restoreid(), $itemname, $oldid)) {
+            $dateinfo->dateitem = '';
+            if ($isgradeitem) {
+                $dateinfo->dateitem = 'gradeitem:';
+            }
+            $dateinfo->dateitem = $dateinfo->dateitem . $newitem->newitemid;
+            $DB->set_field('customcert_elements', 'data', $this->save_unique_data($dateinfo), ['id' => $this->get_id()]);
         }
     }
 

@@ -22,17 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_bgimage;
-
-use html_writer;
-use mod_customcert\service\element_renderer;
-use moodle_url;
-use MoodleQuickForm;
-use pdf;
-use stdClass;
-use customcertelement_bgimage\bgimage_payload;
 
 /**
  * The customcert element background image's core interaction API.
@@ -43,27 +33,11 @@ use customcertelement_bgimage\bgimage_payload;
  */
 class element extends \customcertelement_image\element {
     /**
-     * The background image covers the whole page, so any stored width is ignored and auto-fit (0) is used.
+     * This function renders the form elements when adding a customcert element.
      *
-     * @return int|null Always 0.
+     * @param \MoodleQuickForm $mform the edit_form instance
      */
-    #[\Override]
-    public function get_width(): ?int {
-        return 0;
-    }
-    /**
-     * The background image covers the whole page, so any stored height is ignored and auto-fit (0) is used.
-     *
-     * @return int|null Always 0.
-     */
-    #[\Override]
-    public function get_height(): ?int {
-        return 0;
-    }
-
-
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
+    public function render_form_elements($mform) {
         $mform->addElement('select', 'fileid', get_string('image', 'customcertelement_image'), self::get_images());
         $mform->addElement(
             'filemanager',
@@ -75,84 +49,34 @@ class element extends \customcertelement_image\element {
     }
 
     /**
-     * Preselects the stored image and prepares the draft area so previously uploaded files
-     * show up in the uploader.
+     * Performs validation on the element values.
      *
-     * @param MoodleQuickForm $mform
+     * @param array $data the submitted data
+     * @param array $files the submitted files
+     * @return array the validation errors
      */
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        global $COURSE, $SITE;
-
-        if (!empty($this->get_data())) {
-            $payload = $this->get_payload();
-            // Only attempt get_file() if required metadata is present.
-            if (
-                isset(
-                    $payload['contextid'],
-                    $payload['filearea'],
-                    $payload['itemid'],
-                    $payload['filepath'],
-                    $payload['filename']
-                )
-            ) {
-                if ($file = $this->get_file()) {
-                    $mform->getElement('fileid')->setValue($file->get_id());
-                }
-            }
-        }
-
-        // Prepare the draft area for the uploader so previously uploaded files show up.
-        if ($COURSE->id == $SITE->id) {
-            $context = \context_system::instance();
-        } else {
-            $context = \context_course::instance($COURSE->id);
-        }
-
-        // Mirror Image element exactly: draft area for component 'mod_customcert', filearea 'image', itemid 0.
-        $draftitemid = file_get_submitted_draft_itemid('customcertimage');
-        file_prepare_draft_area($draftitemid, $context->id, 'mod_customcert', 'image', 0, $this->filemanageroptions);
-        $mform->getElement('customcertimage')->setValue($draftitemid);
+    public function validate_form_elements($data, $files) {
+        // Array to return the errors.
+        return [];
     }
 
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        $arrtostore = [];
-
-        if (!empty($formdata->fileid) && array_key_exists((int)$formdata->fileid, self::get_images())) {
-            $fs = get_file_storage();
-            if ($file = $fs->get_file_by_id($formdata->fileid)) {
-                $arrtostore += [
-                    'contextid' => $file->get_contextid(),
-                    'filearea' => $file->get_filearea(),
-                    'itemid' => $file->get_itemid(),
-                    'filepath' => $file->get_filepath(),
-                    'filename' => $file->get_filename(),
-                ];
-            }
-        } else if (!empty($this->get_data())) {
-            // Preserve existing metadata if no new selection was provided.
-            $existing = json_decode($this->get_data(), true);
-            if (is_array($existing)) {
-                $arrtostore += array_intersect_key(
-                    $existing,
-                    array_flip(['contextid', 'filearea', 'itemid', 'filepath', 'filename'])
-                );
-            }
-        }
-
-        return bgimage_payload::from_array($arrtostore)->to_array();
-    }
-
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
             return;
         }
 
-        $payload = $this->get_payload();
+        $imageinfo = json_decode($this->get_data());
 
-        if (empty($payload['filename'])) {
+        // If there is no file, we have nothing to display.
+        if (empty($imageinfo->filename)) {
             return;
         }
 
@@ -160,6 +84,7 @@ class element extends \customcertelement_image\element {
             $location = make_request_directory() . '/target';
             $file->copy_content_to($location);
 
+            // Set the image to the size of the PDF page.
             $mimetype = $file->get_mimetype();
             if ($mimetype == 'image/svg+xml') {
                 $pdf->ImageSVG($location, 0, 0, $pdf->getPageWidth(), $pdf->getPageHeight());
@@ -169,22 +94,31 @@ class element extends \customcertelement_image\element {
         }
     }
 
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
+    /**
+     * Render the element in html.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     *
+     * @return string the html
+     */
+    public function render_html() {
         global $DB;
 
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
             return '';
         }
 
         $imageinfo = json_decode($this->get_data());
 
+        // If there is no file, we have nothing to display.
         if (empty($imageinfo->filename)) {
             return '';
         }
 
         if ($file = $this->get_file()) {
-            $url = moodle_url::make_pluginfile_url(
+            $url = \moodle_url::make_pluginfile_url(
                 $file->get_contextid(),
                 'mod_customcert',
                 'image',
@@ -192,17 +126,20 @@ class element extends \customcertelement_image\element {
                 $file->get_filepath(),
                 $file->get_filename()
             );
+            // Get the page we are rendering this on.
             $page = $DB->get_record('customcert_pages', ['id' => $this->get_pageid()], '*', MUST_EXIST);
 
-            // Stretch the image to the full page size.
+            // Set the image to the size of the page.
             $style = 'width: ' . $page->width . 'mm; height: ' . $page->height . 'mm';
-            return html_writer::tag('img', '', ['src' => $url, 'style' => $style]);
+            return \html_writer::tag('img', '', ['src' => $url, 'style' => $style]);
         }
-
-        return '';
     }
 
-    #[\Override]
+    /**
+     * {@inheritdoc}
+     *
+     * @return bool
+     */
     public function has_save_and_continue(): bool {
         return true;
     }

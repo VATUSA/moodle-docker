@@ -22,23 +22,9 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_userfield;
 
-use availability_profile\condition;
-use core_collator;
 use core_user\fields;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element as base_element;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\preparable_form_interface;
-use mod_customcert\element\stylable_payload;
-use mod_customcert\element_helper;
-use mod_customcert\service\element_renderer;
-use MoodleQuickForm;
-use pdf;
-use stdClass;
 
 /**
  * The customcert element userfield's core interaction API.
@@ -47,120 +33,134 @@ use stdClass;
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    preparable_form_interface,
-    renderable_element_interface
-{
+class element extends \mod_customcert\element {
     /**
      * Core user table fields that may be displayed.
      */
-    private const array USER_FIELDS = [
+    private const USER_FIELDS = [
         'firstname', 'lastname', 'username', 'email', 'city', 'country', 'url',
         'idnumber', 'institution', 'department', 'phone1', 'phone2', 'address',
     ];
 
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
-        global $PAGE;
+    /**
+     * This function renders the form elements when adding a customcert element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function render_form_elements($mform) {
+        global $CFG;
 
+        require_once($CFG->dirroot . '/user/profile/lib.php');
+
+        // Get the user profile fields.
         $userfields = [];
         foreach (self::USER_FIELDS as $userfield) {
             $userfields[$userfield] = fields::get_display_name($userfield);
         }
         // Get the user custom fields, excluding ones the configuring user isn't permitted to disclose.
-        $context = $PAGE->context;
-        $canviewalldetails = has_capability('moodle/user:viewalldetails', $context);
-        $arrcustomfields = condition::get_custom_profile_fields();
+        $arrcustomfields = \availability_profile\condition::get_custom_profile_fields();
         $customfields = [];
+        $canviewalldetails = has_capability('moodle/user:viewalldetails', \context_system::instance());
         foreach ($arrcustomfields as $key => $customfield) {
-            if ((int) $customfield->visible === (int) PROFILE_VISIBLE_NONE && !$canviewalldetails) {
+            if ($customfield->visible == PROFILE_VISIBLE_NONE && !$canviewalldetails) {
                 continue;
             }
             $customfields[$customfield->id] = $customfield->name;
         }
+        // Combine the two.
         $fields = $userfields + $customfields;
-        core_collator::asort($fields);
+        \core_collator::asort($fields);
 
+        // Create the select box where the user field is selected.
         $mform->addElement('select', 'userfield', get_string('userfield', 'customcertelement_userfield'), $fields);
-        $mform->addHelpButton('userfield', 'userfield', 'customcertelement_userfield');
         $mform->setType('userfield', PARAM_ALPHANUM);
+        $mform->addHelpButton('userfield', 'userfield', 'customcertelement_userfield');
 
-        element_helper::render_common_form_elements($mform, $this->showposxy);
+        parent::render_form_elements($mform);
     }
 
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        return array_merge(
-            ['userfield' => (string)($formdata->userfield ?? '')],
-            stylable_payload::from_form($formdata)->to_array(),
-        );
+    /**
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
+     *
+     * @param \stdClass $data the form data
+     * @return string the text
+     */
+    public function save_unique_data($data) {
+        return $data->userfield;
     }
 
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        $payload = $this->get_payload();
-        if (isset($payload['userfield'])) {
-            $mform->getElement('userfield')->setValue((string)$payload['userfield']);
-        }
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
+        \mod_customcert\element_helper::render_content($pdf, $this, $this->get_user_field_value($user, $preview));
     }
 
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
-        $value = $this->get_user_field_value($user, $preview);
-        if ($renderer) {
-            $renderer->render_content($this, $value);
-        } else {
-            element_helper::render_content($pdf, $this, $value);
-        }
-    }
-
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
+    /**
+     * Render the element in html.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     */
+    public function render_html() {
         global $USER;
 
-        $value = $this->get_user_field_value($USER, true);
-        if ($renderer) {
-            return (string) $renderer->render_content($this, $value);
-        }
-
-        return element_helper::render_html_content($this, $value);
+        return \mod_customcert\element_helper::render_html_content($this, $this->get_user_field_value($USER, true));
     }
 
+    /**
+     * Sets the data on the form when editing an element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function definition_after_data($mform) {
+        if (!empty($this->get_data())) {
+            $element = $mform->getElement('userfield');
+            $element->setValue($this->get_data());
+        }
+        parent::definition_after_data($mform);
+    }
 
     /**
      * Helper function that returns the text.
      *
-     * @param stdClass $user the user we are rendering this for
+     * @param \stdClass $user the user we are rendering this for
      * @param bool $preview Is this a preview?
      * @return string
      */
-    protected function get_user_field_value(stdClass $user, bool $preview): string {
+    protected function get_user_field_value(\stdClass $user, bool $preview): string {
         global $CFG, $DB;
 
-        $context = element_helper::get_context($this->get_id());
-
-        $payload = $this->get_payload();
-        $field = isset($payload['userfield']) ? $payload['userfield'] : '';
+        // The user field to display.
+        $field = $this->get_data();
         // The value to display - we always want to show a value here so it can be repositioned.
         if ($preview) {
             $value = $field;
         } else {
             $value = '';
         }
+
+        $context = \mod_customcert\element_helper::get_context($this->get_id());
+
         if (is_number($field)) {
             // Must be a custom user profile field.
             if ($field = $DB->get_record('user_info_field', ['id' => $field])) {
+                // Found the field name, let's update the value to display.
                 $value = $field->name;
                 $file = $CFG->dirroot . '/user/profile/field/' . $field->datatype . '/field.class.php';
                 if (file_exists($file)) {
                     require_once($CFG->dirroot . '/user/profile/lib.php');
                     require_once($file);
                     $class = "profile_field_{$field->datatype}";
-                    $formfield = new $class($field->id, $user->id);
+                    $field = new $class($field->id, $user->id);
                     // Only disclose the value if the field is visible to the current viewer.
-                    if ($formfield->is_visible($context)) {
-                        $value = $formfield->display_data();
+                    if ($field->is_visible($context)) {
+                        $value = $field->display_data();
                     }
                 }
             }

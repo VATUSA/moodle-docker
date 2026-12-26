@@ -24,8 +24,6 @@
 
 namespace mod_customcert\privacy;
 
-use context;
-use context_module;
 use core_privacy\local\metadata\collection;
 use core_privacy\local\metadata\provider as metadata_provider;
 use core_privacy\local\request\approved_contextlist;
@@ -37,10 +35,6 @@ use core_privacy\local\request\plugin\provider as plugin_provider;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
-use mod_customcert\service\certificate_download_service;
-use mod_customcert\service\certificate_storage_service;
-use mod_customcert\service\issue_repository;
-use moodle_recordset;
 
 /**
  * Privacy Subsystem implementation for mod_customcert.
@@ -49,11 +43,13 @@ use moodle_recordset;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class provider implements core_userlist_provider, metadata_provider, plugin_provider {
-    #[\Override]
+    /**
+     * Return the fields which contain personal data.
+     *
+     * @param collection $items a reference to the collection to use to store the metadata.
+     * @return collection the updated collection of metadata items.
+     */
     public static function get_metadata(collection $items): collection {
-        $items->link_subsystem('core_files', 'privacy:metadata:core_files');
-        $items->link_subsystem('core_message', 'privacy:metadata:core_message');
-
         $items->add_database_table(
             'customcert_issues',
             [
@@ -70,7 +66,12 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
         return $items;
     }
 
-    #[\Override]
+    /**
+     * Get the list of contexts that contain user information for the specified user.
+     *
+     * @param int $userid the userid.
+     * @return contextlist the list of contexts containing user info for the user.
+     */
     public static function get_contexts_for_userid(int $userid): contextlist {
         $sql = "SELECT c.id
                   FROM {context} c
@@ -97,14 +98,19 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
         return $contextlist;
     }
 
-    #[\Override]
-    public static function get_users_in_context(userlist $userlist): void {
+    /**
+     * Get the list of users who have data within a context.
+     *
+     * @param userlist $userlist The userlist containing the list of users who have data in this context/plugin combination.
+     */
+    public static function get_users_in_context(userlist $userlist) {
         $context = $userlist->get_context();
 
-        if (!$context instanceof context_module) {
+        if (!$context instanceof \context_module) {
             return;
         }
 
+        // Fetch all users who have a custom certificate.
         $sql = "SELECT customcertissues.userid
                   FROM {course_modules} cm
                   JOIN {modules} m
@@ -123,8 +129,12 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
         $userlist->add_from_sql('userid', $sql, $params);
     }
 
-    #[\Override]
-    public static function export_user_data(approved_contextlist $contextlist): void {
+    /**
+     * Export personal data for the given approved_contextlist. User and context information is contained within the contextlist.
+     *
+     * @param approved_contextlist $contextlist a list of contexts approved for export.
+     */
+    public static function export_user_data(approved_contextlist $contextlist) {
         global $DB;
 
         // Filter out any contexts that are not related to modules.
@@ -141,6 +151,7 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
 
         $user = $contextlist->get_user();
 
+        // Get all the customcert activities associated with the above course modules.
         $customcertidstocmids = self::get_customcert_ids_to_cmids_from_cmids($cmids);
 
         [$insql, $inparams] = $DB->get_in_or_equal(array_keys($customcertidstocmids), SQL_PARAMS_NAMED);
@@ -151,7 +162,7 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             $params,
             'timecreated, id ASC'
         );
-        self::recordset_loop_and_export($recordset, 'customcertid', [], function ($carry, $record) use ($customcertidstocmids) {
+        self::recordset_loop_and_export($recordset, 'customcertid', [], function ($carry, $record) {
             // NULL (unknown/legacy) is a different fact from 0 (retryable); do not export both
             // via yesno() as if they were the same.
             $studentemailed = $record->studentemailed === null
@@ -163,17 +174,9 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
                 'studentemailed' => $studentemailed,
                 'timecreated' => transform::datetime($record->timecreated),
             ];
-
-            // The stored copy of the certificate, if the activity keeps one.
-            writer::with_context(context_module::instance($customcertidstocmids[$record->customcertid]))->export_area_files(
-                [get_string('storedcertificates', 'customcert'), (string)$record->id],
-                'mod_customcert',
-                certificate_storage_service::FILEAREA,
-                (int)$record->id
-            );
             return $carry;
         }, function ($customcertid, $data) use ($user, $customcertidstocmids) {
-            $context = context_module::instance($customcertidstocmids[$customcertid]);
+            $context = \context_module::instance($customcertidstocmids[$customcertid]);
             $contextdata = helper::get_context_data($context, $user);
             $finaldata = (object) array_merge((array) $contextdata, ['issues' => $data]);
             helper::export_context_files($context, $user);
@@ -181,9 +184,15 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
         });
     }
 
-    #[\Override]
-    public static function delete_data_for_all_users_in_context(context $context): void {
-        if (!$context instanceof context_module) {
+    /**
+     * Delete all data for all users in the specified context.
+     *
+     * @param \context $context the context to delete in.
+     */
+    public static function delete_data_for_all_users_in_context(\context $context) {
+        global $DB;
+
+        if (!$context instanceof \context_module) {
             return;
         }
 
@@ -191,13 +200,15 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             return;
         }
 
-        (new issue_repository())->delete_by_certificate((int)$cm->instance);
-        get_file_storage()->delete_area_files($context->id, 'mod_customcert', certificate_storage_service::FILEAREA);
-        self::delete_download_archives($context);
+        $DB->delete_records('customcert_issues', ['customcertid' => $cm->instance]);
     }
 
-    #[\Override]
-    public static function delete_data_for_user(approved_contextlist $contextlist): void {
+    /**
+     * Delete all user data for the specified user, in the specified contexts.
+     *
+     * @param approved_contextlist $contextlist a list of contexts approved for deletion.
+     */
+    public static function delete_data_for_user(approved_contextlist $contextlist) {
         global $DB;
 
         if (empty($contextlist->count())) {
@@ -206,19 +217,24 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
 
         $userid = $contextlist->get_user()->id;
         foreach ($contextlist->get_contexts() as $context) {
-            if (!$context instanceof context_module) {
+            if (!$context instanceof \context_module) {
                 continue;
             }
             $instanceid = $DB->get_field('course_modules', 'instance', ['id' => $context->instanceid], MUST_EXIST);
-            (new issue_repository())->delete_by_certificate_and_users((int)$instanceid, [(int)$userid]);
-            self::delete_download_archives($context);
+            $DB->delete_records('customcert_issues', ['customcertid' => $instanceid, 'userid' => $userid]);
         }
     }
 
-    #[\Override]
-    public static function delete_data_for_users(approved_userlist $userlist): void {
+    /**
+     * Delete multiple users within a single context.
+     *
+     * @param approved_userlist $userlist The approved context and user information to delete information for.
+     */
+    public static function delete_data_for_users(approved_userlist $userlist) {
+        global $DB;
+
         $context = $userlist->get_context();
-        if (!$context instanceof context_module) {
+        if (!$context instanceof \context_module) {
             return;
         }
 
@@ -228,24 +244,12 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
             return;
         }
 
-        (new issue_repository())->delete_by_certificate_and_users((int)$cm->instance, $userlist->get_userids());
-        self::delete_download_archives($context);
-    }
+        $userids = $userlist->get_userids();
+        [$usersql, $userparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED);
 
-    /**
-     * Delete the temporary "download all issued certificates" archives of an activity.
-     *
-     * The archives are short-lived copies of issued certificates, and cannot be traced to the individual
-     * users they contain, so all of the activity's archives are removed whenever user data is deleted from it.
-     *
-     * @param context_module $context The activity context.
-     */
-    protected static function delete_download_archives(context_module $context): void {
-        get_file_storage()->delete_area_files(
-            $context->id,
-            'mod_customcert',
-            certificate_download_service::INSTANCE_DOWNLOAD_FILEAREA
-        );
+        $select = "customcertid = :customcertid AND userid $usersql";
+        $params = ['customcertid' => $cm->instance] + $userparams;
+        $DB->delete_records_select('customcert_issues', $select, $params);
     }
 
     /**
@@ -254,7 +258,7 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
      * @param array $cmids The course module IDs.
      * @return array In the form of [$customcertid => $cmid].
      */
-    protected static function get_customcert_ids_to_cmids_from_cmids(array $cmids): array {
+    protected static function get_customcert_ids_to_cmids_from_cmids(array $cmids) {
         global $DB;
 
         [$insql, $inparams] = $DB->get_in_or_equal($cmids, SQL_PARAMS_NAMED);
@@ -282,12 +286,12 @@ class provider implements core_userlist_provider, metadata_provider, plugin_prov
      * @return void
      */
     protected static function recordset_loop_and_export(
-        moodle_recordset $recordset,
-        string $splitkey,
-        mixed $initial,
+        \moodle_recordset $recordset,
+        $splitkey,
+        $initial,
         callable $reducer,
         callable $export
-    ): void {
+    ) {
         $data = $initial;
         $lastid = null;
 

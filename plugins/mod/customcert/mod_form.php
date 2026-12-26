@@ -22,8 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use mod_customcert\service\form_service;
-use mod_customcert\service\pdf_generation_service;
+use mod_customcert\certificate;
 
 defined('MOODLE_INTERNAL') || die('Direct access to this script is forbidden.');
 
@@ -37,7 +36,9 @@ require_once($CFG->dirroot . '/course/moodleform_mod.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class mod_customcert_mod_form extends moodleform_mod {
-    #[\Override]
+    /**
+     * Form definition.
+     */
     public function definition() {
         global $CFG;
 
@@ -58,38 +59,28 @@ class mod_customcert_mod_form extends moodleform_mod {
         $mform->addElement('header', 'options', get_string('options', 'customcert'));
 
         $deliveryoptions = [
-            pdf_generation_service::DELIVERY_OPTION_INLINE => get_string('deliveryoptioninline', 'customcert'),
-            pdf_generation_service::DELIVERY_OPTION_DOWNLOAD => get_string('deliveryoptiondownload', 'customcert'),
+            certificate::DELIVERY_OPTION_INLINE => get_string('deliveryoptioninline', 'customcert'),
+            certificate::DELIVERY_OPTION_DOWNLOAD => get_string('deliveryoptiondownload', 'customcert'),
         ];
         $mform->addElement('select', 'deliveryoption', get_string('deliveryoptions', 'customcert'), $deliveryoptions);
-        $mform->setDefault('deliveryoption', pdf_generation_service::DELIVERY_OPTION_INLINE);
+        $mform->setDefault('deliveryoption', certificate::DELIVERY_OPTION_INLINE);
 
+        // Checkbox to enable custom file name pattern.
         $mform->addElement('advcheckbox', 'usecustomfilename', get_string('usecustomfilename', 'customcert'));
         $mform->addHelpButton('usecustomfilename', 'usecustomfilename', 'customcert');
         $mform->setDefault('usecustomfilename', 0);
 
+        // Text field for custom file name pattern.
         $mform->addElement('text', 'customfilenamepattern', get_string('customfilenamepattern', 'customcert'), ['size' => '50']);
         $mform->setType('customfilenamepattern', PARAM_TEXT);
         $mform->addHelpButton('customfilenamepattern', 'customfilenamepattern', 'customcert');
         $mform->disabledIf('customfilenamepattern', 'usecustomfilename', 'notchecked');
-
-        $mform->addElement('selectyesno', 'keeplocalcopy', get_string('keeplocalcopy', 'customcert'));
-        $mform->setDefault('keeplocalcopy', get_config('customcert', 'keeplocalcopy'));
-        $mform->addHelpButton('keeplocalcopy', 'keeplocalcopy', 'customcert');
-        $mform->setType('keeplocalcopy', PARAM_INT);
 
         if (has_capability('mod/customcert:manageemailstudents', $this->get_context())) {
             $mform->addElement('selectyesno', 'emailstudents', get_string('emailstudents', 'customcert'));
             $mform->setDefault('emailstudents', get_config('customcert', 'emailstudents'));
             $mform->addHelpButton('emailstudents', 'emailstudents', 'customcert');
             $mform->setType('emailstudents', PARAM_INT);
-        }
-
-        if (has_capability('mod/customcert:managenotifystudents', $this->get_context())) {
-            $mform->addElement('selectyesno', 'notifystudents', get_string('notifystudents', 'customcert'));
-            $mform->setDefault('notifystudents', get_config('customcert', 'notifystudents'));
-            $mform->addHelpButton('notifystudents', 'notifystudents', 'customcert');
-            $mform->setType('notifystudents', PARAM_INT);
         }
 
         if (has_capability('mod/customcert:manageemailteachers', $this->get_context())) {
@@ -142,6 +133,7 @@ class mod_customcert_mod_form extends moodleform_mod {
             $mform->setType('protection_copy', PARAM_BOOL);
         }
 
+        // Create an element for language selector.
         if (has_capability('mod/customcert:managelanguages', $this->get_context())) {
             $languages = get_string_manager()->get_list_of_translations();
             $languages = ['' => get_string('forceno')] + $languages;
@@ -153,7 +145,9 @@ class mod_customcert_mod_form extends moodleform_mod {
         $this->add_action_buttons();
     }
 
-    #[\Override]
+    /**
+     * Add elements to form.
+     */
     public function add_completion_rules() {
         $mform =& $this->_form;
         $suffix = $this->get_suffix();
@@ -165,8 +159,7 @@ class mod_customcert_mod_form extends moodleform_mod {
 
         // The emailstudents field itself is not part of the completion section, so it is never
         // suffixed. Moodle's Default activity completion form does not include normal module
-        // fields such as emailstudents, so this dependency is instance-form only (see
-        // tests/mod_form_completion_test.php).
+        // fields such as emailstudents, so this dependency is instance-form only.
         if (has_capability('mod/customcert:manageemailstudents', $this->get_context())) {
             // If user can manage email students, disable completion when emailstudents is not checked.
             $mform->disabledIf($completionemailedel, 'emailstudents', 'eq', 0);
@@ -188,12 +181,21 @@ class mod_customcert_mod_form extends moodleform_mod {
         return [$completionemailedel];
     }
 
-    #[\Override]
+    /**
+     * Called during validation. Indicates whether a module-specific completion rule is selected.
+     *
+     * @param array $data Input data (not yet validated)
+     * @return bool True if one or more rules is enabled, false if none are.
+     */
     public function completion_rule_enabled($data) {
         return !empty($data['completionemailed' . $this->get_suffix()]);
     }
 
-    #[\Override]
+    /**
+     * Any data processing needed before the form is displayed.
+     *
+     * @param array $defaultvalues
+     */
     public function data_preprocessing(&$defaultvalues) {
         // Set the values in the form to what has been set in database if updating
         // or set default configured values if creating.
@@ -215,11 +217,10 @@ class mod_customcert_mod_form extends moodleform_mod {
     /**
      * Post process form data.
      *
-     * @param stdClass $data
+     * @param \stdClass $data
      *
-     * @throws dml_exception
+     * @throws \dml_exception
      */
-    #[\Override]
     public function data_postprocessing($data) {
         global $DB;
 
@@ -257,10 +258,17 @@ class mod_customcert_mod_form extends moodleform_mod {
         }
     }
 
-    #[\Override]
+    /**
+     * Some basic validation.
+     *
+     * @param array $data
+     * @param array $files
+     * @return array the errors that were found
+     */
     public function validation($data, $files) {
         $errors = parent::validation($data, $files);
 
+        // Check that the required time entered is valid if it was entered at all.
         if (!empty($data['requiredtime'])) {
             if ((!is_number($data['requiredtime']) || $data['requiredtime'] < 0)) {
                 $errors['requiredtime'] = get_string('requiredtimenotvalid', 'customcert');
@@ -305,7 +313,6 @@ class mod_customcert_mod_form extends moodleform_mod {
     protected function get_options_elements_with_required_caps() {
         return [
             'emailstudents' => 'mod/customcert:manageemailstudents',
-            'notifystudents' => 'mod/customcert:managenotifystudents',
             'emailteachers' => 'mod/customcert:manageemailteachers',
             'emailothers' => 'mod/customcert:manageemailothers',
             'issueautomatically' => 'mod/customcert:manageautomaticissuance',
@@ -322,7 +329,7 @@ class mod_customcert_mod_form extends moodleform_mod {
      *
      * @param string $protection Protection sting from database.
      *
-     * @return stdClass
+     * @return \stdClass
      */
     protected function build_protection_data($protection) {
         $data = new stdClass();
@@ -333,13 +340,13 @@ class mod_customcert_mod_form extends moodleform_mod {
 
         $protection = explode(', ', $protection);
 
-        if (in_array(form_service::PROTECTION_PRINT, $protection)) {
+        if (in_array(certificate::PROTECTION_PRINT, $protection)) {
             $data->protection_print = 1;
         }
-        if (in_array(form_service::PROTECTION_MODIFY, $protection)) {
+        if (in_array(certificate::PROTECTION_MODIFY, $protection)) {
             $data->protection_modify = 1;
         }
-        if (in_array(form_service::PROTECTION_COPY, $protection)) {
+        if (in_array(certificate::PROTECTION_COPY, $protection)) {
             $data->protection_copy = 1;
         }
 

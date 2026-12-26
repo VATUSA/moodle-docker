@@ -22,20 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_border;
-
-use mod_customcert\element as base_element;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\preparable_form_interface;
-use mod_customcert\element_helper;
-use mod_customcert\service\element_renderer;
-use MoodleQuickForm;
-use pdf;
-use stdClass;
-use TCPDF_COLORS;
 
 /**
  * The customcert element border's core interaction API.
@@ -44,49 +31,89 @@ use TCPDF_COLORS;
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    preparable_form_interface,
-    renderable_element_interface
-{
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
-        element_helper::render_form_element_width($mform);
-        element_helper::render_form_element_colour($mform);
+class element extends \mod_customcert\element {
+    /**
+     * This function renders the form elements when adding a customcert element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function render_form_elements($mform) {
+        // We want to define the width of the border.
+        \mod_customcert\element_helper::render_form_element_width($mform);
+
+        // The only other thing to define is the colour we want the border to be.
+        \mod_customcert\element_helper::render_form_element_colour($mform);
     }
 
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        $width = $this->get_width();
-        if ($width !== null) {
-            $mform->getElement('width')->setValue($width);
-        }
-    }
-
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
-        $colour = TCPDF_COLORS::convertHTMLColorToDec($this->get_colour(), $colour);
-        $pdf->SetLineStyle(['width' => $this->get_width() ?? 0, 'color' => $colour]);
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
+        $colour = \TCPDF_COLORS::convertHTMLColorToDec($this->get_colour(), $colour);
+        $pdf->SetLineStyle(['width' => $this->get_data(), 'color' => $colour]);
         $pdf->Line(0, 0, $pdf->getPageWidth(), 0);
         $pdf->Line($pdf->getPageWidth(), 0, $pdf->getPageWidth(), $pdf->getPageHeight());
         $pdf->Line(0, $pdf->getPageHeight(), $pdf->getPageWidth(), $pdf->getPageHeight());
         $pdf->Line(0, 0, 0, $pdf->getPageHeight());
     }
 
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
-        if ($renderer) {
-            return (string) $renderer->render_content($this, '');
-        }
-
+    /**
+     * Render the element in html.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     *
+     * @return string the html
+     */
+    public function render_html() {
         return '';
     }
 
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        return [
-            'colour' => isset($formdata->colour) ? (string)$formdata->colour : '',
-            'width' => (int)($formdata->width ?? 0),
-        ];
+    /**
+     * Performs validation on the element values.
+     *
+     * @param array $data the submitted data
+     * @param array $files the submitted files
+     * @return array the validation errors
+     */
+    public function validate_form_elements($data, $files) {
+        // Array to return the errors.
+        $errors = [];
+
+        // Validate the width.
+        $errors += \mod_customcert\element_helper::validate_form_element_width($data, false);
+
+        // Validate the colour.
+        $errors += \mod_customcert\element_helper::validate_form_element_colour($data);
+
+        return $errors;
+    }
+
+    /**
+     * Sets the data on the form when editing an element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function definition_after_data($mform) {
+        if (!empty($this->get_data())) {
+            $element = $mform->getElement('width');
+            $element->setValue($this->get_data());
+        }
+        parent::definition_after_data($mform);
+    }
+
+    /**
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
+     *
+     * @param \stdClass $data the form data
+     * @return string the json encoded array
+     */
+    public function save_unique_data($data) {
+        return $data->width;
     }
 }

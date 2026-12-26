@@ -24,8 +24,7 @@
 
 namespace mod_customcert\task;
 
-use core\task\adhoc_task;
-use mod_customcert\service\certificate_email_service;
+use mod_customcert\helper;
 
 /**
  * An adhoc task for emailing certificates per issue.
@@ -34,19 +33,275 @@ use mod_customcert\service\certificate_email_service;
  * @copyright  2017 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class email_certificate_task extends adhoc_task {
-    #[\Override]
-    public function get_name(): string {
+class email_certificate_task extends \core\task\adhoc_task {
+    /**
+     * Get a descriptive name for this task (shown to admins).
+     *
+     * @return string
+     */
+    public function get_name() {
         return get_string('taskemailcertificate', 'customcert');
     }
 
-    #[\Override]
-    public function execute(): void {
+    /**
+     * Execute.
+     *
+     * Safe to call more than once: teachers/others are only emailed on the first call, and the
+     * student is only (re)emailed while not already known to have succeeded. On an issue not yet
+     * processed, an initial student send is attempted even if studentemailed is NULL (legacy or
+     * restored data); once processed, NULL is treated as unknown, not retryable.
+     */
+    public function execute() {
+        global $USER;
+
+        $previoususer = $USER;
+        try {
+            $this->send_issue_as_recipient();
+        } finally {
+            // Sending switches to the recipient; restore the caller so it is not recorded as the actor afterwards.
+            if ((int)$USER->id !== (int)$previoususer->id) {
+                \core\cron::setup_user($previoususer);
+            }
+        }
+    }
+
+    /**
+     * Send the issued certificate, switching the current user to the recipient.
+     */
+    private function send_issue_as_recipient() {
+        global $DB;
+
         $customdata = $this->get_custom_data();
         if (empty($customdata) || empty($customdata->issueid) || empty($customdata->customcertid)) {
             return;
         }
-        $service = certificate_email_service::create();
-        $service->send_issue((int)$customdata->customcertid, (int)$customdata->issueid);
+
+        $issueid = (int)$customdata->issueid;
+        $customcertid = (int)$customdata->customcertid;
+        $sql = "SELECT c.*, ct.id as templateid, ct.name as templatename, ct.contextid, co.id as courseid,
+                       co.fullname as coursefullname, co.shortname as courseshortname, co.lang as courselang
+                  FROM {customcert} c
+                  JOIN {customcert_templates} ct ON c.templateid = ct.id
+                  JOIN {course} co ON c.course = co.id
+                 WHERE c.id = :id";
+
+        $customcert = $DB->get_record_sql($sql, ['id' => $customcertid]);
+        if (!$customcert) {
+            return;
+        }
+
+        // The renderers used for sending emails.
+        $page = new \moodle_page();
+        $htmlrenderer = $page->get_renderer('mod_customcert', 'email', 'htmlemail');
+        $textrenderer = $page->get_renderer('mod_customcert', 'email', 'textemail');
+
+        // Get the context.
+        $context = \context::instance_by_id($customcert->contextid);
+
+        // Get the person we are going to send this email on behalf of.
+        $userfrom = \core_user::get_noreply_user();
+
+        $courseshortname = format_string($customcert->courseshortname, true, ['context' => $context]);
+        $coursefullname = format_string($customcert->coursefullname, true, ['context' => $context]);
+        $certificatename = format_string($customcert->name, true, ['context' => $context]);
+
+        // Used to create the email subject.
+        $info = new \stdClass();
+        $info->coursename = $courseshortname; // Added for BC, so users who have edited the string don't lose this value.
+        $info->courseshortname = $courseshortname;
+        $info->coursefullname = $coursefullname;
+        $info->certificatename = $certificatename;
+
+        // Get the information about the user and the certificate issue.
+        $userfields = helper::get_all_user_name_fields('u');
+        $sql = "SELECT u.id, u.username, $userfields, u.email, u.mailformat, ci.id as issueid, ci.emailed,
+                       ci.studentemailed
+                  FROM {customcert_issues} ci
+                  JOIN {user} u
+                    ON ci.userid = u.id
+                 WHERE ci.customcertid = :customcertid
+                   AND ci.id = :issueid";
+        $user = $DB->get_record_sql($sql, ['customcertid' => $customcertid, 'issueid' => $issueid]);
+        if (!$user) {
+            return;
+        }
+
+        // Teachers/others have no per-recipient retry tracking, so they must only be emailed once.
+        $alreadyprocessed = (bool)$user->emailed;
+
+        // Create a directory to store the PDF we will be sending.
+        $tempdir = make_temp_directory('certificate/attachment');
+        if (!$tempdir) {
+            return;
+        }
+
+        // Setup the user for the cron.
+        \core\cron::setup_user($user);
+
+        $userfullname = fullname($user);
+        $info->userfullname = $userfullname;
+
+        // Snapshot the current language before we start forcing per-recipient.
+        $originallang = current_language();
+
+        // Now, get the PDF.
+        $template = new \stdClass();
+        $template->id = $customcert->templateid;
+        $template->name = $customcert->templatename;
+        $template->contextid = $customcert->contextid;
+        $template = new \mod_customcert\template($template);
+        $filecontents = $template->generate_pdf(false, $user->id, true);
+
+        // Set the name of the file we are going to send.
+        $filename = $courseshortname . '_' . $certificatename;
+        $filename = \core_text::entities_to_utf8($filename);
+        $filename = strip_tags($filename);
+        $filename = rtrim($filename, '.');
+        $filename = str_replace('&', '_', $filename) . '.pdf';
+
+        // Create the file we will be sending.
+        $tempfile = $tempdir . '/' . md5(microtime() . $user->id) . '.pdf';
+        file_put_contents($tempfile, $filecontents);
+
+        $senttostudent = false;
+        $attemptedstudentsend = false;
+
+        // Retry a processed issue only when studentemailed is explicitly 0.
+        $studentemailed = $user->studentemailed === null ? null : (int)$user->studentemailed;
+        $needsstudentemail = $studentemailed !== 1 && (!$alreadyprocessed || $studentemailed === 0);
+        if ($customcert->emailstudents && $needsstudentemail) {
+            $attemptedstudentsend = true;
+            $recipientlang = mod_customcert_get_language_to_use($customcert, $user, $customcert->courselang ?? null);
+            $switched = mod_customcert_apply_runtime_language($recipientlang);
+            if ($switched) {
+                // This is a failsafe -- if an exception triggers during the template rendering, this should still execute.
+                // Preventing a user from getting trapped with the wrong language.
+                \core_shutdown_manager::register_function('force_current_language', [$originallang]);
+            }
+
+            $renderable = new \mod_customcert\output\email_certificate(
+                true,
+                $userfullname,
+                $courseshortname,
+                $coursefullname,
+                $certificatename,
+                $context->instanceid
+            );
+
+            $subject = get_string('emailstudentsubject', 'customcert', $info);
+            $message = $textrenderer->render($renderable);
+            $messagehtml = $htmlrenderer->render($renderable);
+            $senttostudent = email_to_user(
+                $user,
+                $userfrom,
+                html_entity_decode($subject, ENT_COMPAT),
+                $message,
+                $messagehtml,
+                $tempfile,
+                $filename
+            );
+
+            if ($recipientlang !== $originallang) {
+                mod_customcert_apply_runtime_language($originallang);
+            }
+        }
+
+        if ($customcert->emailteachers && !$alreadyprocessed) {
+            $teachers = get_enrolled_users($context, 'moodle/course:update');
+
+            $renderable = new \mod_customcert\output\email_certificate(
+                false,
+                $userfullname,
+                $courseshortname,
+                $coursefullname,
+                $certificatename,
+                $context->instanceid
+            );
+
+            foreach ($teachers as $teacher) {
+                $recipientlang = mod_customcert_get_language_to_use($customcert, $teacher, $customcert->courselang ?? null);
+                $switched = mod_customcert_apply_runtime_language($recipientlang);
+                if ($switched) {
+                    // This is a failsafe -- if an exception triggers during the template rendering, this should still execute.
+                    // Preventing a user from getting trapped with the wrong language.
+                    \core_shutdown_manager::register_function('force_current_language', [$originallang]);
+                }
+
+                $subject = get_string('emailnonstudentsubject', 'customcert', $info);
+                $message = $textrenderer->render($renderable);
+                $messagehtml = $htmlrenderer->render($renderable);
+                email_to_user(
+                    $teacher,
+                    $userfrom,
+                    html_entity_decode($subject, ENT_COMPAT),
+                    $message,
+                    $messagehtml,
+                    $tempfile,
+                    $filename
+                );
+
+                if ($recipientlang !== $originallang) {
+                    mod_customcert_apply_runtime_language($originallang);
+                }
+            }
+        }
+
+        if (!empty($customcert->emailothers) && !$alreadyprocessed) {
+            $others = explode(',', $customcert->emailothers);
+            foreach ($others as $email) {
+                $email = trim($email);
+                if (validate_email($email)) {
+                    $renderable = new \mod_customcert\output\email_certificate(
+                        false,
+                        $userfullname,
+                        $courseshortname,
+                        $coursefullname,
+                        $certificatename,
+                        $context->instanceid
+                    );
+
+                    $subject = get_string('emailnonstudentsubject', 'customcert', $info);
+                    $message = $textrenderer->render($renderable);
+                    $messagehtml = $htmlrenderer->render($renderable);
+
+                    $emailuser = new \stdClass();
+                    $emailuser->id = -1;
+                    $emailuser->email = $email;
+                    email_to_user(
+                        $emailuser,
+                        $userfrom,
+                        html_entity_decode($subject, ENT_COMPAT),
+                        $message,
+                        $messagehtml,
+                        $tempfile,
+                        $filename
+                    );
+                }
+            }
+        }
+
+        // Field 'emailed' just means "processed"; only needs setting once.
+        if (!$alreadyprocessed) {
+            $DB->set_field('customcert_issues', 'emailed', 1, ['id' => $issueid]);
+        }
+
+        // Only record success when actually confirmed; a failed attempt moves studentemailed to
+        // the explicit, retryable 0 state rather than being left NULL or unset.
+        if ($senttostudent) {
+            $DB->set_field('customcert_issues', 'studentemailed', 1, ['id' => $issueid]);
+        } else if ($attemptedstudentsend) {
+            $DB->set_field('customcert_issues', 'studentemailed', 0, ['id' => $issueid]);
+        }
+
+        // Trigger completion reevaluation if the completionemailed rule is enabled for this instance.
+        // This covers both the synchronous and adhoc email dispatch paths.
+        if (!empty($customcert->completionemailed)) {
+            $cm = get_coursemodule_from_instance('customcert', $customcertid, 0, false, MUST_EXIST);
+            $course = get_course($cm->course);
+            $completioninfo = new \completion_info($course);
+            if ($completioninfo->is_enabled($cm)) {
+                $completioninfo->update_state($cm, COMPLETION_UNKNOWN, (int)$user->id);
+            }
+        }
     }
 }

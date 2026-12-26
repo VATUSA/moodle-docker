@@ -32,20 +32,24 @@
  * @license http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class mod_customcert_generator extends testing_module_generator {
-    #[\Override]
+    /**
+     * Creates an instance of the custom certificate.
+     *
+     * @param array|stdClass|null $record
+     * @param array|null $options
+     * @return stdClass
+     */
     public function create_instance($record = null, ?array $options = null) {
         $record = (object)(array)$record;
 
         $defaultsettings = [
             'requiredtime' => 0,
             'emailstudents' => 0,
-            'notifystudents' => 0,
             'emailteachers' => 0,
             'emailothers' => '',
             'issueautomatically' => 0,
             'completionemailed' => 0,
             'protection' => '',
-            'keeplocalcopy' => 0,
         ];
 
         foreach ($defaultsettings as $name => $value) {
@@ -55,31 +59,5 @@ class mod_customcert_generator extends testing_module_generator {
         }
 
         return parent::create_instance($record, (array)$options);
-    }
-
-    /**
-     * Creates an issue of a certificate for a user.
-     *
-     * The record is inserted directly, so a user may be given several issues of the same certificate, as
-     * historical data can contain. No event is triggered and no notification is sent.
-     *
-     * @param array|stdClass $record Must contain cmid and userid, and may set the code, timecreated, emailed
-     *     and studentemailed.
-     * @return int The issue id.
-     */
-    public function create_issue($record): int {
-        global $DB;
-
-        $record = (object) $record;
-        $cm = get_coursemodule_from_id('customcert', $record->cmid, 0, false, MUST_EXIST);
-
-        return (int) $DB->insert_record('customcert_issues', (object) [
-            'customcertid' => $cm->instance,
-            'userid' => $record->userid,
-            'code' => $record->code ?? \mod_customcert\service\certificate_issue_service::create()->generate_code(),
-            'timecreated' => $record->timecreated ?? time(),
-            'emailed' => $record->emailed ?? 0,
-            'studentemailed' => $record->studentemailed ?? 0,
-        ]);
     }
 }

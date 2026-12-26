@@ -22,21 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_teachername;
-
-use context_system;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element as base_element;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\preparable_form_interface;
-use mod_customcert\element\stylable_payload;
-use mod_customcert\element_helper;
-use mod_customcert\service\element_renderer;
-use MoodleQuickForm;
-use pdf;
-use stdClass;
 
 /**
  * The customcert element teachername's core interaction API.
@@ -45,13 +31,13 @@ use stdClass;
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    preparable_form_interface,
-    renderable_element_interface
-{
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
+class element extends \mod_customcert\element {
+    /**
+     * This function renders the form elements when adding a customcert element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function render_form_elements($mform) {
         $mform->addElement(
             'select',
             'teacher',
@@ -60,64 +46,53 @@ class element extends base_element implements
         );
         $mform->addHelpButton('teacher', 'teacher', 'customcertelement_teachername');
 
-        element_helper::render_common_form_elements($mform, $this->showposxy);
-    }
-
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        return array_merge(
-            ['teacher' => (string)($formdata->teacher ?? '')],
-            stylable_payload::from_form($formdata)->to_array(),
-        );
+        parent::render_form_elements($mform);
     }
 
     /**
-     * Ensures the teacher select shows the stored value on edit and options are refreshed each render.
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
      *
-     * @param MoodleQuickForm $mform
+     * @param \stdClass $data the form data
+     * @return string the text
      */
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        $payload = $this->get_payload();
-        if (isset($payload['teacher'])) {
-            $mform->getElement('teacher')->setValue((int)$payload['teacher']);
+    public function save_unique_data($data) {
+        if (!empty($data->teacher)) {
+            return $data->teacher;
         }
     }
 
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
         global $DB;
 
-        $payload = $this->get_payload();
-        if (!isset($payload['teacher'])) {
-            return;
-        }
-        $teacher = $DB->get_record('user', ['id' => (int)$payload['teacher']]);
+        $teacher = $DB->get_record('user', ['id' => $this->get_data()]);
         $teachername = fullname($teacher);
 
-        if ($renderer) {
-            $renderer->render_content($this, $teachername);
-        } else {
-            element_helper::render_content($pdf, $this, $teachername);
-        }
+        \mod_customcert\element_helper::render_content($pdf, $this, $teachername);
     }
 
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
+    /**
+     * Render the element in html.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     *
+     * @return string the html
+     */
+    public function render_html() {
         global $DB;
 
-        $payload = $this->get_payload();
-        if (!isset($payload['teacher'])) {
-            return '';
-        }
-        $teacher = $DB->get_record('user', ['id' => (int)$payload['teacher']]);
+        $teacher = $DB->get_record('user', ['id' => $this->get_data()]);
         $teachername = fullname($teacher);
 
-        if ($renderer) {
-            return (string) $renderer->render_content($this, $teachername);
-        }
-
-        return element_helper::render_html_content($this, $teachername);
+        return \mod_customcert\element_helper::render_html_content($this, $teachername);
     }
 
     /**
@@ -128,12 +103,15 @@ class element extends base_element implements
     protected function get_list_of_teachers() {
         global $PAGE;
 
-        if ($PAGE->context->id == context_system::instance()->id) {
+        // Return early if we are in a site template.
+        if ($PAGE->context->id == \context_system::instance()->id) {
             return [];
         }
 
+        // The list of teachers to return.
         $teachers = [];
 
+        // Now return all users who can manage the customcert in this context.
         if ($users = get_enrolled_users($PAGE->context, 'mod/customcert:manage')) {
             foreach ($users as $user) {
                 $teachers[$user->id] = fullname($user);
@@ -141,5 +119,18 @@ class element extends base_element implements
         }
 
         return $teachers;
+    }
+
+    /**
+     * Sets the data on the form when editing an element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function definition_after_data($mform) {
+        if (!empty($this->get_data())) {
+            $element = $mform->getElement('teacher');
+            $element->setValue($this->get_data());
+        }
+        parent::definition_after_data($mform);
     }
 }

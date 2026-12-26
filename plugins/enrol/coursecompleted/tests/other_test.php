@@ -44,28 +44,26 @@ use PHPUnit\Framework\Attributes\CoversClass;
 #[CoversClass(hook_listener::class)]
 #[CoversClass(observer::class)]
 #[CoversClass(task\process_expirations::class)]
-#[CoversClass(task\process_future::class)]
 final class other_test extends advanced_testcase {
+    /**
+     * Setup to ensure that forms and locallib are loaded.
+     */
+    public static function setUpBeforeClass(): void {
+        global $CFG;
+        require_once($CFG->libdir . '/formslib.php');
+        require_once($CFG->libdir . '/grouplib.php');
+        require_once($CFG->dirroot . '/group/lib.php');
+        parent::setUpBeforeClass();
+    }
+
     /**
      * Tests initial setup.
      */
     protected function setUp(): void {
-        global $CFG, $DB;
+        global $CFG;
         parent::setUp();
         $CFG->enablecompletion = true;
         $this->resetAfterTest(true);
-
-        // Add random data.
-        $generator = $this->getDataGenerator();
-        $course = $generator->create_course(['enablecompletion' => 1]);
-        $generator->create_and_enrol($course, 'student');
-        $records = $DB->get_records('user_enrolments', []);
-        foreach ($records as $record) {
-            $record->customint1 = 1;
-            $record->customint2 = 1;
-            $record->customint4 = 1;
-            $DB->update_record('user_enrolments', $record);
-        }
     }
 
     /**
@@ -130,7 +128,6 @@ final class other_test extends advanced_testcase {
         $generator->create_and_enrol($course2, 'student');
         $generator->create_and_enrol($course2, 'teacher');
         $generator->create_and_enrol($course1, 'teacher');
-
         $plugin->add_instance(
             $course1,
             [
@@ -155,29 +152,27 @@ final class other_test extends advanced_testcase {
         $params = ['component' => 'enrol_coursecompleted', 'customdata' => '{"id":"' . $instance->id . '"%'];
         $plugin->update_status($instance, ENROL_INSTANCE_DISABLED);
         $observer->enroluser($compevent);
-        $this->assertEquals(6, $DB->count_records('user_enrolments', []));
+        $this->assertEquals(5, $DB->count_records('user_enrolments', []));
         $plugin->update_status($instance, ENROL_INSTANCE_ENABLED);
         $observer->enroluser($compevent);
-        $this->assertEquals(6, $DB->count_records('user_enrolments', []));
-        $recs = $DB->get_records_select('task_adhoc', "component = :component AND {$sqllike}", $params);
+        $this->assertEquals(5, $DB->count_records('user_enrolments', []));
+        $recs = $DB->get_records_select('task_adhoc', "component = :component AND $sqllike", $params);
         foreach ($recs as $rec) {
             $this->assertEquals($rec->component, 'enrol_coursecompleted');
             $this->assertEquals($rec->userid, $student1);
             $this->assertEquals($rec->faildelay, 0);
         }
-
-        $this->assertEquals(1, $DB->count_records_select('task_adhoc', "component = :component AND {$sqllike}", $params));
+        $this->assertEquals(1, $DB->count_records_select('task_adhoc', "component = :component AND $sqllike", $params));
         $data = new stdClass();
         $data->status = ENROL_INSTANCE_DISABLED;
-
-        $this->assertTrue($plugin->update_instance($instance, $data));
-        $this->assertEquals(0, $DB->count_records_select('task_adhoc', "component = :component AND {$sqllike}", $params));
+        $plugin->update_instance($instance, $data);
+        $this->assertEquals(0, $DB->count_records_select('task_adhoc', "component = :component AND $sqllike", $params));
         $data->status = ENROL_INSTANCE_ENABLED;
-        $this->assertTrue($plugin->update_instance($instance, $data));
+        $plugin->update_instance($instance, $data);
         delete_course($course1, false);
         delete_course($course2, false);
-        $this->assertEquals(1, $DB->count_records('user_enrolments', []));
-        $this->assertEquals(0, $DB->count_records_select('task_adhoc', "component = :component AND {$sqllike}", $params));
+        $this->assertEquals(0, $DB->count_records('user_enrolments', []));
+        $this->assertEquals(0, $DB->count_records_select('task_adhoc', "component = :component AND $sqllike", $params));
     }
 
     /**
@@ -251,7 +246,6 @@ final class other_test extends advanced_testcase {
         $manual->add_instance($course12, ['customint1' => $course11->id, 'roleid' => 5]);
         $manual->add_instance($course14, ['customint1' => $course1->id, 'roleid' => 5]);
         $manual->add_instance($course13, ['customint1' => $course14->id, 'roleid' => 5]);
-
         $path = \phpunit_util::call_internal_method($plugin, 'build_course_path', [$instance], '\enrol_coursecompleted_plugin');
         $this->assertCount(10, $path);
         $instance = $DB->get_record('enrol', ['courseid' => $course5->id, 'enrol' => 'coursecompleted'], '*', MUST_EXIST);
@@ -292,10 +286,7 @@ final class other_test extends advanced_testcase {
      * Test group member.
      */
     public function test_groups_child(): void {
-        global $CFG, $DB;
-        require_once($CFG->libdir . '/grouplib.php');
-        require_once($CFG->dirroot . '/group/lib.php');
-
+        global $DB;
         $generator = $this->getDataGenerator();
         $plugin = enrol_get_plugin('coursecompleted');
         $course1 = $generator->create_course(['shortname' => 'B1', 'enablecompletion' => 1]);
@@ -305,13 +296,11 @@ final class other_test extends advanced_testcase {
         $data->name = 'A group';
         $data->description = '';
         $data->descriptionformat = FORMAT_HTML;
-
         $groupid1 = groups_create_group($data);
         rebuild_course_cache((int)$course1->id, true);
         $course2 = $generator->create_course(['shortname' => 'B2', 'enablecompletion' => 1]);
         $data->courseid = $course2->id;
         $data->idnumber = $course2->id . 'A';
-
         $groupid2 = groups_create_group($data);
         $studentrole = $DB->get_record('role', ['shortname' => 'student']);
         $this->setAdminUser();
@@ -400,7 +389,7 @@ final class other_test extends advanced_testcase {
         );
         $instances = $DB->get_records('enrol', ['enrol' => 'coursecompleted']);
         $this->assertCount(3, $instances);
-        $this->assertEquals(1, $DB->count_records('user_enrolments', []));
+        $this->assertEquals(0, $DB->count_records('user_enrolments', []));
         foreach ($instances as $instance) {
             $adhock = new task\process_future();
             $adhock->set_userid($student->id);
@@ -410,12 +399,11 @@ final class other_test extends advanced_testcase {
             $path = \phpunit_util::call_internal_method($plugin, 'build_course_path', [$instance], '\enrol_coursecompleted_plugin');
             $this->assertCount(3, $path);
         }
-
         \phpunit_util::run_all_adhoc_tasks();
         $context = \context_course::instance($course3->id);
         $this->assertTrue(user_has_role_assignment($student->id, 5, $context->id));
 
-        $this->assertEquals(4, $DB->count_records('user_enrolments', []));
+        $this->assertEquals(3, $DB->count_records('user_enrolments', []));
         $messages = $messagesink->get_messages_by_component_and_type(
             'moodle',
             'enrolcoursewelcomemessage',

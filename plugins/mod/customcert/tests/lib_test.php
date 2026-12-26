@@ -27,19 +27,13 @@ namespace mod_customcert;
 
 use advanced_testcase;
 use context_module;
-use mod_customcert\service\template_service;
-use moodle_exception;
 use stdClass;
-use tool_langimport\controller;
-use core_php_time_limit;
-use mod_customcert\tests\fixtures\fake_language_packs;
 
 defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/customcert/lib.php');
 require_once($CFG->libdir . '/componentlib.class.php');
-require_once(__DIR__ . '/fixtures/fake_language_packs.php');
 
 /**
  * Unit tests for mod_customcert lib.
@@ -49,31 +43,19 @@ require_once(__DIR__ . '/fixtures/fake_language_packs.php');
  * @copyright  2023 Diego Felipe Monroy <dfelipe.monroyc@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\callback\feature_callbacks::class, 'apply_runtime_language')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\callback\feature_callbacks::class, 'get_language_to_use')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\callback\feature_callbacks::class, 'get_coursemodule_info')]
-#[\PHPUnit\Framework\Attributes\CoversMethod(\mod_customcert\callback\ajax_callbacks::class, 'output_fragment_editelement')]
-#[\PHPUnit\Framework\Attributes\CoversFunction('mod_customcert_apply_runtime_language')]
-#[\PHPUnit\Framework\Attributes\CoversFunction('mod_customcert_get_language_to_use')]
-#[\PHPUnit\Framework\Attributes\CoversFunction('mod_customcert_output_fragment_editelement')]
-#[\PHPUnit\Framework\Attributes\CoversFunction('customcert_get_coursemodule_info')]
 final class lib_test extends advanced_testcase {
-    use fake_language_packs;
-
-    #[\Override]
+    /**
+     * Test set up.
+     */
     protected function setUp(): void {
         $this->resetAfterTest();
         parent::setUp();
     }
 
-    #[\Override]
-    protected function tearDown(): void {
-        $this->remove_fake_language_packs();
-        parent::tearDown();
-    }
-
     /**
      * Tests apply_runtime_language() with valid and invalid languages.
+     *
+     * @covers ::mod_customcert_apply_runtime_language
      */
     public function test_mod_customcert_apply_runtime_language(): void {
         global $USER;
@@ -90,14 +72,13 @@ final class lib_test extends advanced_testcase {
 
         // 3) Install a single non-English language and verify switching works.
         $this->install_languages(['cs']);
-        if (!array_key_exists('cs', get_string_manager()->get_list_of_translations())) {
-            $this->markTestSkipped('Czech language pack could not be installed (no network access?)');
-        }
         $this->assertTrue(mod_customcert_apply_runtime_language('cs'));
     }
 
     /**
      * Test get language to use certificate language.
+     *
+     * @covers ::mod_customcert_get_language_to_use
      */
     public function test_get_language_to_use_precedence_cert_forced(): void {
         global $USER;
@@ -119,6 +100,8 @@ final class lib_test extends advanced_testcase {
 
     /**
      * Test get language to use course language.
+     *
+     * @covers ::mod_customcert_get_language_to_use
      */
     public function test_get_language_to_use_precedence_course_when_cert_empty(): void {
         global $USER;
@@ -140,15 +123,17 @@ final class lib_test extends advanced_testcase {
 
     /**
      * Test what language to use when cert and course is empty.
+     *
+     * @covers ::mod_customcert_get_language_to_use
      */
     public function test_get_language_to_use_user_when_cert_and_course_empty(): void {
         global $USER;
 
         $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->ensure_base_langs();
 
-        // Use a plain object — mod_customcert_get_language_to_use only reads $user->lang;
-        // no DB user or installed language pack is required.
-        $user = (object)['lang' => 'es'];
+        $user = $this->getDataGenerator()->create_user(['lang' => 'es']);
         $USER = $user;
 
         $customcert = (object)[
@@ -161,6 +146,8 @@ final class lib_test extends advanced_testcase {
 
     /**
      * Test that site default is used when everything else is empty.
+     *
+     * @covers ::mod_customcert_get_language_to_use
      */
     public function test_get_language_to_use_site_default_when_all_empty(): void {
         global $CFG, $USER;
@@ -180,15 +167,17 @@ final class lib_test extends advanced_testcase {
 
     /**
      * Test that we use the global user when user is not passed.
+     *
+     * @covers ::mod_customcert_get_language_to_use
      */
     public function test_get_language_to_use_defaults_to_global_user_when_user_null(): void {
         global $USER;
 
         $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->ensure_base_langs();
 
-        // Use a plain object — mod_customcert_get_language_to_use only reads $USER->lang;
-        // no DB user or installed language pack is required.
-        $user = (object)['lang' => 'es'];
+        $user = $this->getDataGenerator()->create_user(['lang' => 'es']);
         $USER = $user;
 
         $customcert = (object)['language' => ''];
@@ -199,6 +188,8 @@ final class lib_test extends advanced_testcase {
 
     /**
      * Test we do not switch language if it is already active.
+     *
+     * @covers ::mod_customcert_apply_runtime_language
      */
     public function test_apply_runtime_language_noop_for_same_language(): void {
         $this->resetAfterTest();
@@ -211,6 +202,8 @@ final class lib_test extends advanced_testcase {
 
     /**
      * Test we do not switch language if it is invalid.
+     *
+     * @covers ::mod_customcert_apply_runtime_language
      */
     public function test_apply_runtime_language_invalid_code_is_ignored(): void {
         $this->resetAfterTest();
@@ -224,15 +217,13 @@ final class lib_test extends advanced_testcase {
 
     /**
      * Test we switch and can restore language successfully.
+     *
+     * @covers ::mod_customcert_apply_runtime_language
      */
     public function test_apply_runtime_language_switch_and_restore(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $this->install_languages(['cs']);
-
-        if (!array_key_exists('cs', get_string_manager()->get_list_of_translations())) {
-            $this->markTestSkipped('Czech language pack could not be installed (no network access?)');
-        }
 
         $before = current_language();
 
@@ -247,61 +238,10 @@ final class lib_test extends advanced_testcase {
     }
 
     /**
-     * Session language is only honoured when requested, installed and not overridden by forced languages.
-     */
-    public function test_get_language_to_use_session_language(): void {
-        global $CFG, $SESSION;
-
-        $this->install_fake_languages(['es', 'fr', 'de']);
-        $current = $this->getDataGenerator()->create_user(['lang' => 'fr']);
-        $this->setUser($current);
-        $none = (object)['language' => ''];
-
-        $SESSION->lang = 'es';
-        // Not requested: profile wins.
-        $this->assertSame('fr', mod_customcert_get_language_to_use($none, $current, null));
-        // Requested for the current user: session beats profile.
-        $this->assertSame('es', mod_customcert_get_language_to_use($none, $current, null, true));
-        // Requested without an explicit user falls back to the current user.
-        $this->assertSame('es', mod_customcert_get_language_to_use($none, null, null, true));
-        // Forced course and activity languages beat the session.
-        $this->assertSame('de', mod_customcert_get_language_to_use($none, $current, 'de', true));
-        $this->assertSame('fr', mod_customcert_get_language_to_use((object)['language' => 'fr'], $current, 'de', true));
-        // Invalid or missing session language falls through.
-        $SESSION->lang = 'zz';
-        $this->assertSame('fr', mod_customcert_get_language_to_use($none, $current, null, true));
-        unset($SESSION->lang);
-        $this->assertSame('fr', mod_customcert_get_language_to_use($none, $current, null, true));
-        // Site default when nothing else applies.
-        $SESSION->lang = '';
-        $nolang = (object)['id' => $current->id, 'lang' => ''];
-        $this->assertSame($CFG->lang, mod_customcert_get_language_to_use($none, $nolang, null, true));
-    }
-
-    /**
-     * Session language is ignored for any user other than the current user.
-     */
-    public function test_get_language_to_use_session_language_ignored_for_other_users(): void {
-        global $SESSION;
-
-        $this->install_fake_languages(['es', 'fr']);
-        $current = $this->getDataGenerator()->create_user(['lang' => 'fr']);
-        $other = $this->getDataGenerator()->create_user(['lang' => 'fr']);
-        $none = (object)['language' => ''];
-
-        $this->setUser($current);
-        $SESSION->lang = 'es';
-        $this->assertSame('es', mod_customcert_get_language_to_use($none, $current, null, true));
-        $this->assertSame('fr', mod_customcert_get_language_to_use($none, $other, null, true));
-
-        // Not logged in: no current user to match.
-        $this->setUser(0);
-        $SESSION->lang = 'es';
-        $this->assertSame('fr', mod_customcert_get_language_to_use($none, $other, null, true));
-    }
-
-    /**
      * Resolver may return a code that is not installed; apply() decides if it can switch.
+     *
+     * @covers ::mod_customcert_get_language_to_use
+     * @covers ::mod_customcert_apply_runtime_language
      */
     public function test_resolve_returns_uninstalled_code_but_apply_refuses(): void {
         $this->resetAfterTest();
@@ -326,15 +266,15 @@ final class lib_test extends advanced_testcase {
      * @return bool
      */
     private function install_languages(array $codes): bool {
-        core_php_time_limit::raise();
+        \core_php_time_limit::raise();
         get_string_manager()->reset_caches();
 
-        $controller = new controller();
+        $controller = new \tool_langimport\controller();
         try {
             $controller->install_languagepacks($codes);
             return true;
-        } catch (moodle_exception $e) {
-            $this->assertInstanceOf(moodle_exception::class, $e);
+        } catch (\moodle_exception $e) {
+            $this->assertInstanceOf('moodle_exception', $e);
         }
 
         return false;
@@ -352,17 +292,19 @@ final class lib_test extends advanced_testcase {
      * Helper to create a customcert with a template, page, and element.
      *
      * @param stdClass $course
-     * @return array [$customcert, $pageid, $elementid, $templateid, $context]
+     * @return array [$customcert, $pageid, $elementid, $contextid]
      */
     private function create_cert_with_element(stdClass $course): array {
         global $DB;
 
         $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
-        $templaterecord = $DB->get_record('customcert_templates', ['id' => $customcert->templateid], '*', MUST_EXIST);
-        $template = template::from_record($templaterecord);
+        $cm = get_coursemodule_from_instance('customcert', $customcert->id, $course->id, false, MUST_EXIST);
+        $context = context_module::instance($cm->id);
 
-        $service = template_service::create();
-        $pageid = $service->add_page($template);
+        $templaterecord = $DB->get_record('customcert_templates', ['id' => $customcert->templateid], '*', MUST_EXIST);
+        $template = new template($templaterecord);
+
+        $pageid = $template->add_page();
 
         $element = new stdClass();
         $element->pageid = $pageid;
@@ -373,84 +315,67 @@ final class lib_test extends advanced_testcase {
         $element->timemodified = time();
         $elementid = $DB->insert_record('customcert_elements', $element);
 
-        $context = context_module::instance($customcert->cmid);
-        return [$customcert, $pageid, $elementid, (int)$customcert->templateid, $context];
+        return [$customcert, $pageid, $elementid, $context];
     }
 
     /**
      * Test that mod_customcert_output_fragment_editelement throws when the element
-     * belongs to a different template (cross-template access attempt).
+     * belongs to a different context (cross-course access attempt).
+     *
+     * @covers ::mod_customcert_output_fragment_editelement
      */
-    public function test_output_fragment_editelement_cross_template_denied(): void {
+    public function test_output_fragment_editelement_cross_context_denied(): void {
         $this->setAdminUser();
 
-        // Course A — attacker has access to this template.
+        // Course A — attacker has access to this context.
         $coursea = $this->getDataGenerator()->create_course();
-        [, , , $templateida, $contexta] = $this->create_cert_with_element($coursea);
+        [, , , $contexta] = $this->create_cert_with_element($coursea);
 
         // Course B — element belongs here.
         $courseb = $this->getDataGenerator()->create_course();
         [, , $elementidb] = $this->create_cert_with_element($courseb);
 
-        // Pass Course A's templateid but Course B's elementid.
+        // Pass Course A's context but Course B's elementid.
         $args = [
-            'elementid'  => $elementidb,
-            'templateid' => $templateida,
-            'context'    => $contexta,
+            'elementid' => $elementidb,
+            'context'   => $contexta,
         ];
 
-        $this->expectException(moodle_exception::class);
+        $this->expectException(\moodle_exception::class);
         mod_customcert_output_fragment_editelement($args);
     }
 
     /**
      * Test that mod_customcert_output_fragment_editelement succeeds when the element
-     * belongs to the supplied template.
+     * belongs to the supplied context.
+     *
+     * @covers ::mod_customcert_output_fragment_editelement
      */
-    public function test_output_fragment_editelement_same_template_allowed(): void {
+    public function test_output_fragment_editelement_same_context_allowed(): void {
         $this->setAdminUser();
 
         $course = $this->getDataGenerator()->create_course();
-        [, , $elementid, $templateid, $context] = $this->create_cert_with_element($course);
+        [, , $elementid, $context] = $this->create_cert_with_element($course);
+
         $args = [
-            'elementid'  => $elementid,
-            'templateid' => $templateid,
-            'context'    => $context,
+            'elementid' => $elementid,
+            'context'   => $context,
         ];
 
-        // Should not throw — element belongs to the same template.
+        // Should not throw — element belongs to the same context.
         $html = mod_customcert_output_fragment_editelement($args);
         $this->assertIsString($html);
     }
 
     /**
-     * Test that the activity description is exposed on the course page only when enabled.
-     */
-    public function test_get_coursemodule_info_show_description(): void {
-        $course = $this->getDataGenerator()->create_course();
-        $shown = $this->getDataGenerator()->create_module('customcert', [
-            'course' => $course->id,
-            'intro' => 'Visible description',
-            'showdescription' => 1,
-        ]);
-        $hidden = $this->getDataGenerator()->create_module('customcert', [
-            'course' => $course->id,
-            'intro' => 'Hidden description',
-            'showdescription' => 0,
-        ]);
-
-        $modinfo = get_fast_modinfo($course);
-        $this->assertStringContainsString('Visible description', $modinfo->get_cm($shown->cmid)->content);
-        $this->assertEmpty($modinfo->get_cm($hidden->cmid)->content);
-    }
-
-    /**
      * Test that mod_customcert_output_fragment_editelement rejects a user who can view the
      * certificate but cannot manage it.
+     *
+     * @covers ::mod_customcert_output_fragment_editelement
      */
     public function test_output_fragment_editelement_rejects_view_only_capability(): void {
         $course = $this->getDataGenerator()->create_course();
-        [, , $elementid, $templateid, $context] = $this->create_cert_with_element($course);
+        [, , $elementid, $context] = $this->create_cert_with_element($course);
 
         // A plain enrolled student has mod/customcert:view but not mod/customcert:manage.
         $student = $this->getDataGenerator()->create_user();
@@ -458,12 +383,41 @@ final class lib_test extends advanced_testcase {
         $this->setUser($student);
 
         $args = [
-            'elementid'  => $elementid,
-            'templateid' => $templateid,
-            'context'    => $context,
+            'elementid' => $elementid,
+            'context'   => $context,
         ];
 
         $this->expectException('required_capability_exception');
         mod_customcert_output_fragment_editelement($args);
+    }
+
+    /**
+     * The upgrade step that introduced issueautomatically must default existing certificates to
+     * 0 (disabled), preserving the #672 behaviour for sites that have not opted in.
+     *
+     * @covers ::xmldb_customcert_upgrade
+     */
+    public function test_upgrade_defaults_issueautomatically_to_disabled(): void {
+        global $DB, $CFG;
+
+        $course = $this->getDataGenerator()->create_course();
+        $customcert = $this->getDataGenerator()->create_module('customcert', ['course' => $course->id]);
+
+        $dbman = $DB->get_manager();
+        $table = new \xmldb_table('customcert');
+        $field = new \xmldb_field('issueautomatically');
+        $dbman->drop_field($table, $field);
+
+        // Upgrade_mod_savepoint() refuses to "advance" to a version that isn't strictly greater
+        // than what's on record, so roll the stored plugin version back to simulate a site that
+        // is genuinely upgrading from before this field existed.
+        set_config('version', 2024042221, 'mod_customcert');
+
+        require_once($CFG->libdir . '/upgradelib.php');
+        require_once($CFG->dirroot . '/mod/customcert/db/upgrade.php');
+        xmldb_customcert_upgrade(2024042221);
+
+        $this->assertTrue($dbman->field_exists($table, new \xmldb_field('issueautomatically')));
+        $this->assertEquals(0, (int)$DB->get_field('customcert', 'issueautomatically', ['id' => $customcert->id]));
     }
 }

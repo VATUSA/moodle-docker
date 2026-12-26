@@ -26,8 +26,9 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'enrol_coursecompleted';
+$plugin->dependencies = ['enrol_fee' => ANY_VERSION];
+$plugin->requires = 2024042200;
 $plugin->maturity = MATURITY_STABLE;
-$plugin->release = 'v5.4.1';
-$plugin->version = 2026111400;
-$plugin->requires = 2026042000;
-$plugin->supported = [502, 503];
+$plugin->supported = [405, 500];
+$plugin->release = 'v5.0.2';
+$plugin->version = 2025090300;

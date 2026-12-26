@@ -26,23 +26,20 @@
 // phpcs:ignore moodle.Files.RequireLogin.Missing
 require_once('../../config.php');
 
-use mod_customcert\helper;
-use mod_customcert\output\verify_certificate_results;
-use mod_customcert\page_helper;
-use mod_customcert\verify_certificate_form;
-
 $contextid = optional_param('contextid', context_system::instance()->id, PARAM_INT);
 $code = optional_param('code', '', PARAM_ALPHANUMEXT); // The code for the certificate we are verifying.
 $qrcode = optional_param('qrcode', false, PARAM_BOOL);
 
 $context = context::instance_by_id($contextid);
 
+// Set up the page.
 $pageurl = new moodle_url('/mod/customcert/verify_certificate.php', ['contextid' => $contextid]);
 
 if ($code) {
     $pageurl->param('code', $code);
 }
 
+// Ok, a certificate was specified.
 if ($context->contextlevel != CONTEXT_SYSTEM) {
     $cm = get_coursemodule_from_id('customcert', $context->instanceid, 0, false, MUST_EXIST);
     $course = $DB->get_record('course', ['id' => $cm->course], '*', MUST_EXIST);
@@ -50,7 +47,9 @@ if ($context->contextlevel != CONTEXT_SYSTEM) {
 
     // Check if we are allowing anyone to verify, if so, no need to check login, or permissions.
     if (!$customcert->verifyany) {
+        // Need to be logged in.
         require_login($course, false, $cm);
+        // Ok, now check the user has the ability to verify certificates.
         require_capability('mod/customcert:verifycertificate', $context);
     } else {
         $PAGE->set_cm($cm, $course);
@@ -63,10 +62,11 @@ if ($context->contextlevel != CONTEXT_SYSTEM) {
     $checkallofsite = true;
 }
 
-page_helper::page_setup($pageurl, $context, $title);
+\mod_customcert\page_helper::page_setup($pageurl, $context, $title);
 $PAGE->activityheader->set_attrs(['hidecompletion' => true,
             'description' => '']);
 
+// Additional page setup.
 if ($context->contextlevel == CONTEXT_SYSTEM) {
     $PAGE->navbar->add(get_string('verifycertificate', 'customcert'));
 }
@@ -84,13 +84,15 @@ if ($checkallofsite) {
     }
 }
 
-$form = new verify_certificate_form($pageurl);
+// The form we are using to verify these codes.
+$form = new \mod_customcert\verify_certificate_form($pageurl);
 
 if ($code) {
     $result = new stdClass();
     $result->issues = [];
 
-    $userfields = helper::get_all_user_name_fields('u');
+    // Ok, now check if the code is valid.
+    $userfields = \mod_customcert\helper::get_all_user_name_fields('u');
     $sql = "SELECT ci.id, u.id as userid, $userfields, co.id as courseid,
                    co.fullname as coursefullname, c.id as certificateid,
                    c.name as certificatename, c.verifyany, ci.timecreated
@@ -121,11 +123,7 @@ if ($code) {
                 class_exists('\customcertelement_expiry\element') &&
                         \customcertelement_expiry\element::has_expiry($issue->certificateid)
             ) {
-                $issue->expiry = \customcertelement_expiry\element::get_expiry_html(
-                    (int)$issue->certificateid,
-                    (int)$issue->userid,
-                    (int)$issue->id
-                );
+                $issue->expiry = \customcertelement_expiry\element::get_expiry_html($issue->certificateid, $issue->userid);
             }
         }
 
@@ -144,7 +142,7 @@ if (!$qrcode) {
 }
 if (isset($result)) {
     $renderer = $PAGE->get_renderer('mod_customcert');
-    $result = new verify_certificate_results($result);
+    $result = new \mod_customcert\output\verify_certificate_results($result);
     echo $renderer->render($result);
 }
 echo $OUTPUT->footer();

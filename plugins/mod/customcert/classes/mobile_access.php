@@ -17,9 +17,6 @@
 namespace mod_customcert;
 
 use context_module;
-use mod_customcert\service\certificate_time_service;
-use mod_customcert\service\issue_repository;
-use moodle_exception;
 use stdClass;
 
 /**
@@ -37,18 +34,9 @@ class mobile_access {
      * @param stdClass $certificate The customcert record.
      * @param int $userid The user whose certificate is requested.
      * @param bool $issued Whether the requested user already has an issue.
-     * @param int $issueid A specific issue requested from the report, which must be the user's issue of this
-     *                     certificate, or 0 for the issue the user is served.
      * @return bool False if the request should end without generating a PDF.
-     * @throws moodle_exception If the requested issue is not the user's issue of this certificate.
      */
-    public static function require_access(
-        stdClass $cm,
-        stdClass $certificate,
-        int $userid,
-        bool $issued,
-        int $issueid = 0
-    ): bool {
+    public static function require_access(stdClass $cm, stdClass $certificate, int $userid, bool $issued): bool {
         global $USER;
 
         require_login($cm->course, false, $cm, true, true);
@@ -59,23 +47,11 @@ class mobile_access {
         if ($userid != $USER->id) {
             require_capability('mod/customcert:viewreport', $context);
             download_access::require_download_for_user($cm, $userid);
-        }
-
-        if ($issueid) {
-            // Only the report links to a specific issue, so a user's own download is always the issue they are served.
-            require_capability('mod/customcert:viewreport', $context);
-            if (!(new issue_repository())->find_by_id_for_user_certificate($issueid, (int)$certificate->id, $userid)) {
-                throw new moodle_exception('invalidrequest');
-            }
-        }
-
-        if ($userid != $USER->id) {
             return $issued;
         }
 
         if ($certificate->requiredtime) {
-            $timeservice = certificate_time_service::create();
-            if ($timeservice->get_course_time((int)$certificate->course, (int)$USER->id) < ($certificate->requiredtime * 60)) {
+            if (certificate::get_course_time($certificate->course) < ($certificate->requiredtime * 60)) {
                 return false;
             }
         }

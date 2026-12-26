@@ -1,4 +1,0 @@
-requires_completed,availability_coursecompleted
-requires_notcompleted,availability_coursecompleted
-requires_othercompleted,availability_coursecompleted
-requires_othernotcompleted,availability_coursecompleted

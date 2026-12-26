@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Testable generate_site_certificates_download_task fixture.
+ * Testable generate_site_certificates_download_task fixture for tests.
  *
  * @package    mod_customcert
  * @category   test
@@ -23,40 +23,29 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
+namespace mod_customcert\task;
 
-namespace mod_customcert\tests\fixtures;
-
-use mod_customcert\service\certificate_download_service;
-use mod_customcert\task\generate_site_certificates_download_task;
+use mod_customcert\certificate;
 
 /**
- * A testable subclass allowing a stubbed download service to be injected.
- *
- * Used to simulate download-service failures (zip open, entry, and finalisation failures)
- * without relying on an anonymous class.
+ * A testable generate_site_certificates_download_task that allows injecting a stubbed
+ * zip factory so failure paths can be exercised without touching production code.
  */
-final class testable_generate_site_certificates_download_task extends generate_site_certificates_download_task {
-    /** @var certificate_download_service Download service supplied by the test. */
-    private certificate_download_service $downloadservice;
+class testable_generate_site_certificates_download_task extends generate_site_certificates_download_task {
+    /** @var callable|null Factory returning a (possibly failing) zip_archive. */
+    public $zipfactory;
 
     /**
-     * Set the download service used by the task.
+     * Return generation result using the injected zip factory.
      *
-     * @param certificate_download_service $downloadservice Download service.
-     * @return void
+     * @param callable|null $zipfactory
+     * @param callable|null $requestdirfactory
+     * @return array{path: string, filename: string}|null
      */
-    public function set_download_service(certificate_download_service $downloadservice): void {
-        $this->downloadservice = $downloadservice;
-    }
-
-    /**
-     * Returns the download service supplied by the test instead of building the real one.
-     *
-     * @return certificate_download_service
-     */
-    #[\Override]
-    protected function create_download_service(): certificate_download_service {
-        return $this->downloadservice;
+    protected function generate_site_certificates_zip(
+        ?callable $zipfactory = null,
+        ?callable $requestdirfactory = null
+    ): ?array {
+        return certificate::generate_all_for_site_zip($this->zipfactory, $requestdirfactory);
     }
 }

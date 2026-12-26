@@ -55,7 +55,9 @@ final class manager_test extends advanced_testcase {
     /** @var stdClass course. */
     private $course;
 
-    #[\core\attribute\label('Setup')]
+    /**
+     * Tests initial setup.
+     */
     protected function setUp(): void {
         global $CFG, $DB;
         parent::setUp();
@@ -64,7 +66,6 @@ final class manager_test extends advanced_testcase {
         $generator = $this->getDataGenerator();
         $course = $generator->create_course(['shortname' => 'A1', 'enablecompletion' => 1]);
         $this->course = $generator->create_course(['shortname' => 'A2', 'enablecompletion' => 1]);
-
         $studentrole = $DB->get_record('role', ['shortname' => 'student']);
         $this->setAdminUser();
         $plugin = enrol_get_plugin('coursecompleted');
@@ -74,7 +75,9 @@ final class manager_test extends advanced_testcase {
         mark_user_dirty($this->student->id);
     }
 
-    #[\core\attribute\label('Test manager missing enrolid parameter')]
+    /**
+     * Test missing enrolid param.
+     */
     public function test_manager_empty_param(): void {
         global $CFG;
         chdir($CFG->dirroot . '/enrol/coursecompleted');
@@ -83,18 +86,22 @@ final class manager_test extends advanced_testcase {
         include($CFG->dirroot . '/enrol/coursecompleted/manage.php');
     }
 
-    #[\core\attribute\label('Test manager without permissions')]
+    /**
+     * Test manager without permission.
+     */
     public function test_manager_without_permission(): void {
         global $CFG;
         chdir($CFG->dirroot . '/enrol/coursecompleted');
         $this->setUser($this->student);
         $_POST['enrolid'] = $this->instance->id;
         $this->expectException(moodle_exception::class);
-        $this->expectExceptionMessage('Unsupported redirect detected, script execution terminated');
+        $this->expectExceptionMessage('Sorry, but you do not currently have permissions to do that (Enrol users).');
         include($CFG->dirroot . '/enrol/coursecompleted/manage.php');
     }
 
-    #[\core\attribute\label('Test manager wrong permissions')]
+    /**
+     * Test manager wrong permission.
+     */
     public function test_manager_wrong_permission(): void {
         global $CFG, $DB;
         chdir($CFG->dirroot . '/enrol/coursecompleted');
@@ -109,11 +116,13 @@ final class manager_test extends advanced_testcase {
         $this->setUser($user);
         $_POST['enrolid'] = $this->instance->id;
         $this->expectException(moodle_exception::class);
-        $this->expectExceptionMessage('Unsupported redirect detected, script execution terminated');
+        $this->expectExceptionMessage('Sorry, but you do not currently have permissions to do that (Enrol users).');
         include($CFG->dirroot . '/enrol/coursecompleted/manage.php');
     }
 
-    #[\core\attribute\label('Test manager bare')]
+    /**
+     * Test manager bare.
+     */
     public function test_manager_bare(): void {
         global $CFG;
         chdir($CFG->dirroot . '/enrol/coursecompleted');
@@ -124,7 +133,9 @@ final class manager_test extends advanced_testcase {
         $this->assertStringContainsString('No users found', $html);
     }
 
-    #[\core\attribute\label('Test manager old users')]
+    /**
+     * Test manager old users.
+     */
     public function test_manager_old_users(): void {
         global $CFG, $DB;
         $this->preventResetByRollback();
@@ -135,7 +146,6 @@ final class manager_test extends advanced_testcase {
         $cc->timestarted = time() - 100;
         $cc->timeenrolled = 0;
         $cc->timecompleted = time() - 50;
-
         $DB->insert_record('course_completions', $cc);
         chdir($CFG->dirroot . '/enrol/coursecompleted');
         $_POST['enrolid'] = $this->instance->id;
@@ -146,7 +156,9 @@ final class manager_test extends advanced_testcase {
         $this->assertStringNotContainsString('No users found', $html);
     }
 
-    #[\core\attribute\label('Test manager submit old users')]
+    /**
+     * Test submit manager oldusers.
+     */
     public function test_manager_submit(): void {
         global $CFG, $DB;
         $this->preventResetByRollback();
@@ -158,7 +170,6 @@ final class manager_test extends advanced_testcase {
         $cc->timestarted = time() - 100;
         $cc->timeenrolled = 0;
         $cc->timecompleted = time() - 50;
-
         $DB->insert_record('course_completions', $cc);
 
         chdir($CFG->dirroot . '/enrol/coursecompleted');
@@ -171,7 +182,9 @@ final class manager_test extends advanced_testcase {
         $this->assertStringContainsString('1 Users enrolled', $html);
     }
 
-    #[\core\attribute\label('Test enrol coursecompleted settings')]
+    /**
+     * Tests settings.
+     */
     public function test_enrol_courescompleted_settings(): void {
         global $ADMIN, $CFG;
         require_once($CFG->dirroot . '/lib/adminlib.php');
@@ -179,7 +192,9 @@ final class manager_test extends advanced_testcase {
         $this->assertTrue($ADMIN->fulltree);
     }
 
-    #[\core\attribute\label('Test settings page')]
+    /**
+     * Test settings page.
+     */
     public function test_settings_page(): void {
         global $CFG, $OUTPUT, $PAGE;
         $this->preventResetByRollback();
@@ -193,7 +208,6 @@ final class manager_test extends advanced_testcase {
         $this->assertStringContainsString('Default: No', $html);
         $this->assertStringContainsString('value="3" selected>Disable course enrolment and remove role', $html);
         $this->assertStringContainsString('<option value="5" selected>Student</option>', $html);
-        // TODO: why are 2 items selected?
         $this->assertStringContainsString('value="604800" selected>weeks', $html);
         $this->assertStringContainsString('value="86400" selected>days', $html);
         $this->assertStringContainsString('value="1" selected>From the course contact', $html);
@@ -204,7 +218,9 @@ final class manager_test extends advanced_testcase {
         $this->assertNotEmpty($OUTPUT);
     }
 
-    #[\core\attribute\label('Test access')]
+    /**
+     * Test access.
+     */
     public function test_access(): void {
         $generator = $this->getDataGenerator();
         $course = $generator->create_course(['enablecompletion' => 1]);

@@ -24,23 +24,7 @@
 
 namespace mod_customcert;
 
-use Closure;
-use context;
-use context_module;
-use DirectoryIterator;
-use grade_grade;
-use mod_customcert\element\layout_element_interface;
-use mod_customcert\element\stylable_element_interface;
-use mod_customcert\service\issue_repository;
-use MoodleQuickForm;
-use pdf;
-use stdClass;
-use TCPDF_COLORS;
-use TCPDF_FONTS;
-
 defined('MOODLE_INTERNAL') || die();
-
-global $CFG;
 
 require_once($CFG->libdir . '/grade/constants.php');
 require_once($CFG->dirroot . '/grade/lib.php');
@@ -59,48 +43,38 @@ class element_helper {
     /**
      * @var int the top-left of element
      */
-    public const int CUSTOMCERT_REF_POINT_TOPLEFT = 0;
+    const CUSTOMCERT_REF_POINT_TOPLEFT = 0;
 
     /**
      * @var int the top-center of element
      */
-    public const int CUSTOMCERT_REF_POINT_TOPCENTER = 1;
+    const CUSTOMCERT_REF_POINT_TOPCENTER = 1;
 
     /**
-     * @var int the top-right of element
+     * @var int the top-left of element
      */
-    public const int CUSTOMCERT_REF_POINT_TOPRIGHT = 2;
-
-    /** @var array|null The certificate, user and issue being rendered, see {@see self::with_rendering_issue()}. */
-    private static ?array $rendering = null;
+    const CUSTOMCERT_REF_POINT_TOPRIGHT = 2;
 
     /**
      * Common behaviour for rendering specified content on the pdf.
      *
-     * @param pdf $pdf the pdf object
-     * @param stylable_element_interface $element The element. Must also implement layout_element_interface.
+     * @param \pdf $pdf the pdf object
+     * @param \mod_customcert\element $element the customcert element
      * @param string $content the content to render
-     * @return void
      */
-    public static function render_content(
-        pdf $pdf,
-        stylable_element_interface $element,
-        string $content
-    ): void {
-        $layoutelement = self::require_layout_element($element);
+    public static function render_content($pdf, $element, $content) {
         [$font, $attr] = self::get_font($element);
         $pdf->setFont($font, $attr, $element->get_fontsize());
-        $colour = $element->get_colour() ?? '#000000';
-        $fontcolour = TCPDF_COLORS::convertHTMLColorToDec($colour, $fontcolour);
+        $fontcolour = \TCPDF_COLORS::convertHTMLColorToDec($element->get_colour(), $fontcolour);
         $pdf->SetTextColor($fontcolour['R'], $fontcolour['G'], $fontcolour['B']);
 
-        $x = $layoutelement->get_posx();
-        $y = $layoutelement->get_posy();
-        $w = $layoutelement->get_width();
-        $refpoint = $layoutelement->get_refpoint();
+        $x = $element->get_posx();
+        $y = $element->get_posy();
+        $w = $element->get_width();
+        $refpoint = $element->get_refpoint();
         $cleanedcontent = clean_param($content, PARAM_NOTAGS);
         $actualwidth = $pdf->GetStringWidth($cleanedcontent);
-        $alignment = $layoutelement->get_alignment() ?? 'L';
+        $alignment = $element->get_alignment();
 
         if ($w && $w < $actualwidth) {
             $actualwidth = $w;
@@ -108,19 +82,19 @@ class element_helper {
 
         switch ($refpoint) {
             case self::CUSTOMCERT_REF_POINT_TOPRIGHT:
-                $x = $layoutelement->get_posx() - $actualwidth;
+                $x = $element->get_posx() - $actualwidth;
                 if ($x < 0) {
                     $x = 0;
-                    $w = $layoutelement->get_posx();
+                    $w = $element->get_posx();
                 } else {
                     $w = $actualwidth;
                 }
                 break;
             case self::CUSTOMCERT_REF_POINT_TOPCENTER:
-                $x = $layoutelement->get_posx() - $actualwidth / 2;
+                $x = $element->get_posx() - $actualwidth / 2;
                 if ($x < 0) {
                     $x = 0;
-                    $w = $layoutelement->get_posx() * 2;
+                    $w = $element->get_posx() * 2;
                 } else {
                     $w = $actualwidth;
                 }
@@ -137,15 +111,11 @@ class element_helper {
     /**
      * Common behaviour for rendering specified content on the drag and drop page.
      *
-     * @param stylable_element_interface $element The element. Must also implement layout_element_interface.
+     * @param \mod_customcert\element $element the customcert element
      * @param string $content the content to render
      * @return string the html
      */
-    public static function render_html_content(
-        stylable_element_interface $element,
-        string $content
-    ): string {
-        $layoutelement = self::require_layout_element($element);
+    public static function render_html_content($element, $content) {
         [$font, $attr] = self::get_font($element);
         $fontstyle = 'font-family: ' . $font;
         if (strpos($attr, 'B') !== false) {
@@ -155,11 +125,9 @@ class element_helper {
             $fontstyle .= '; font-style: italic';
         }
 
-        $colour = $element->get_colour() ?? '#000000';
-        $fontsize = $element->get_fontsize() ?? 12;
-        $style = $fontstyle . '; color: ' . $colour . '; font-size: ' . $fontsize . 'pt;';
-        if ($layoutelement->get_width()) {
-            $style .= ' width: ' . $layoutelement->get_width() . 'mm';
+        $style = $fontstyle . '; color: ' . $element->get_colour() . '; font-size: ' . $element->get_fontsize() . 'pt;';
+        if ($element->get_width()) {
+            $style .= ' width: ' . $element->get_width() . 'mm';
         }
         return \html_writer::div($content, '', ['style' => $style]);
     }
@@ -167,10 +135,10 @@ class element_helper {
     /**
      * Helper function to render the font elements.
      *
-     * @param MoodleQuickForm $mform the edit_form instance.
+     * @param \MoodleQuickForm $mform the edit_form instance.
      */
-    public static function render_form_element_font(MoodleQuickForm $mform): void {
-        $mform->addElement('select', 'font', get_string('font', 'customcert'), self::get_fonts());
+    public static function render_form_element_font($mform) {
+        $mform->addElement('select', 'font', get_string('font', 'customcert'), \mod_customcert\certificate::get_fonts());
         $mform->setType('font', PARAM_TEXT);
         $mform->setDefault('font', 'times');
         $mform->addHelpButton('font', 'font', 'customcert');
@@ -178,7 +146,7 @@ class element_helper {
             'select',
             'fontsize',
             get_string('fontsize', 'customcert'),
-            self::get_font_sizes()
+            \mod_customcert\certificate::get_font_sizes()
         );
         $mform->setType('fontsize', PARAM_INT);
         $mform->setDefault('fontsize', 12);
@@ -188,9 +156,9 @@ class element_helper {
     /**
      * Helper function to render the colour elements.
      *
-     * @param MoodleQuickForm $mform the edit_form instance.
+     * @param \MoodleQuickForm $mform the edit_form instance.
      */
-    public static function render_form_element_colour(MoodleQuickForm $mform): void {
+    public static function render_form_element_colour($mform) {
         $mform->addElement('customcert_colourpicker', 'colour', get_string('fontcolour', 'customcert'));
         $mform->setType('colour', PARAM_RAW); // Need to validate that this is a valid colour.
         $mform->setDefault('colour', '#000000');
@@ -200,9 +168,9 @@ class element_helper {
     /**
      * Helper function to render the position elements.
      *
-     * @param MoodleQuickForm $mform the edit_form instance.
+     * @param \MoodleQuickForm $mform the edit_form instance.
      */
-    public static function render_form_element_position(MoodleQuickForm $mform): void {
+    public static function render_form_element_position($mform) {
         $mform->addElement('text', 'posx', get_string('posx', 'customcert'), ['size' => 10]);
         $mform->setType('posx', PARAM_INT);
         $mform->setDefault('posx', 0);
@@ -216,9 +184,9 @@ class element_helper {
     /**
      * Helper function to render the width element.
      *
-     * @param MoodleQuickForm $mform the edit_form instance.
+     * @param \MoodleQuickForm $mform the edit_form instance.
      */
-    public static function render_form_element_width(MoodleQuickForm $mform): void {
+    public static function render_form_element_width($mform) {
         $mform->addElement('text', 'width', get_string('elementwidth', 'customcert'), ['size' => 10]);
         $mform->setType('width', PARAM_INT);
         $mform->setDefault('width', 0);
@@ -228,9 +196,9 @@ class element_helper {
     /**
      * Helper function to render the height element.
      *
-     * @param MoodleQuickForm $mform the edit_form instance.
+     * @param \MoodleQuickForm $mform the edit_form instance.
      */
-    public static function render_form_element_height(MoodleQuickForm $mform): void {
+    public static function render_form_element_height($mform) {
         $mform->addElement('text', 'height', get_string('elementheight', 'customcert'), ['size' => 10]);
         $mform->setType('height', PARAM_INT);
         $mform->setDefault('height', 0);
@@ -240,9 +208,9 @@ class element_helper {
     /**
      * Helper function to render the refpoint element.
      *
-     * @param MoodleQuickForm $mform the edit_form instance.
+     * @param \MoodleQuickForm $mform the edit_form instance.
      */
-    public static function render_form_element_refpoint(MoodleQuickForm $mform): void {
+    public static function render_form_element_refpoint($mform) {
         $refpointoptions = [];
         $refpointoptions[self::CUSTOMCERT_REF_POINT_TOPLEFT] = get_string('topleft', 'customcert');
         $refpointoptions[self::CUSTOMCERT_REF_POINT_TOPCENTER] = get_string('topcenter', 'customcert');
@@ -257,9 +225,9 @@ class element_helper {
     /**
      * Helper function to render the alignment form element.
      *
-     * @param MoodleQuickForm $mform the edit_form instance.
+     * @param \MoodleQuickForm $mform the edit_form instance.
      */
-    public static function render_form_element_alignment(MoodleQuickForm $mform): void {
+    public static function render_form_element_alignment($mform) {
         $alignmentoptions = [];
         $alignmentoptions[element::ALIGN_LEFT] = get_string('alignleft', 'customcert');
         $alignmentoptions[element::ALIGN_CENTER] = get_string('aligncenter', 'customcert');
@@ -272,32 +240,14 @@ class element_helper {
     }
 
     /**
-     * Renders all common form elements (font, colour, position, width, refpoint, alignment).
-     *
-     * Elements should call this from build_form() after adding their own fields.
-     *
-     * @param MoodleQuickForm $mform the edit_form instance.
-     * @param bool $showposxy whether to show position fields (default: true).
-     */
-    public static function render_common_form_elements(MoodleQuickForm $mform, bool $showposxy = true): void {
-        self::render_form_element_font($mform);
-        self::render_form_element_colour($mform);
-        if ($showposxy) {
-            self::render_form_element_position($mform);
-        }
-        self::render_form_element_width($mform);
-        self::render_form_element_refpoint($mform);
-        self::render_form_element_alignment($mform);
-    }
-
-    /**
-     * Helper function to perform validation on the colour element.
+     * Helper function to performs validation on the colour element.
      *
      * @param array $data the submitted data
      * @return array the validation errors
      */
-    public static function validate_form_element_colour(array $data): array {
+    public static function validate_form_element_colour($data) {
         $errors = [];
+        // Validate the colour.
         if (!self::validate_colour($data['colour'])) {
             $errors['colour'] = get_string('invalidcolour', 'customcert');
         }
@@ -305,17 +255,19 @@ class element_helper {
     }
 
     /**
-     * Helper function to perform validation on the position elements.
+     * Helper function to performs validation on the position elements.
      *
      * @param array $data the submitted data
      * @return array the validation errors
      */
-    public static function validate_form_element_position(array $data): array {
+    public static function validate_form_element_position($data) {
         $errors = [];
 
+        // Check if posx is not set, or not numeric or less than 0.
         if ((!isset($data['posx'])) || (!is_numeric($data['posx'])) || ($data['posx'] < 0)) {
             $errors['posx'] = get_string('invalidposition', 'customcert', 'X');
         }
+        // Check if posy is not set, or not numeric or less than 0.
         if ((!isset($data['posy'])) || (!is_numeric($data['posy'])) || ($data['posy'] < 0)) {
             $errors['posy'] = get_string('invalidposition', 'customcert', 'Y');
         }
@@ -330,7 +282,7 @@ class element_helper {
      * @param bool $allowzero allow zero as a valid value
      * @return array the validation errors
      */
-    public static function validate_form_element_width(array $data, bool $allowzero = true): array {
+    public static function validate_form_element_width($data, bool $allowzero = true) {
         $errors = [];
 
         // If there is no width element no validation is needed.
@@ -338,6 +290,7 @@ class element_helper {
             return [];
         }
 
+        // Check if width is less than 0.
         if (!is_numeric($data['width'])) {
             $errors['width'] = get_string('invalidelementwidthorheightnotnumber', 'customcert');
         } else {
@@ -362,7 +315,7 @@ class element_helper {
      * @param bool $allowzero allow zero as a valid value
      * @return array the validation errors
      */
-    public static function validate_form_element_height(array $data, bool $allowzero = true): array {
+    public static function validate_form_element_height($data, bool $allowzero = true) {
         $errors = [];
 
         // If there is no height element no validation is needed.
@@ -370,6 +323,7 @@ class element_helper {
             return [];
         }
 
+        // Check if height is less than 0.
         if (!is_numeric($data['height'])) {
             $errors['height'] = get_string('invalidelementwidthorheightnotnumber', 'customcert');
         } else {
@@ -388,44 +342,33 @@ class element_helper {
     }
 
     /**
-     * Require an element to provide layout behaviour.
-     *
-     * @param stylable_element_interface $element The element.
-     * @return layout_element_interface The same element as a layout-aware element.
-     * @throws \coding_exception If the element cannot provide layout data.
-     */
-    private static function require_layout_element(stylable_element_interface $element): layout_element_interface {
-        if (!$element instanceof layout_element_interface) {
-            throw new \coding_exception('Element must implement layout_element_interface to render common content.');
-        }
-
-        return $element;
-    }
-
-    /**
      * Returns the font used for this element.
      *
-     * @param stylable_element_interface $element the customcert element
+     * @param \mod_customcert\element $element the customcert element
      * @return array the font and font attributes
      */
-    public static function get_font(stylable_element_interface $element): array {
+    public static function get_font($element) {
+        // Variable for the font.
         $font = $element->get_font();
-        if (empty($font)) {
-            return ['', ''];
-        }
-        // TCPDF core font names encode style as a suffix: 'b', 'i' or 'bi'. Split it into attributes.
+        // Get the last two characters of the font name.
         $fontlength = strlen($font);
         $lastchar = $font[$fontlength - 1];
-        $secondlastchar = ($fontlength > 1) ? $font[$fontlength - 2] : '';
+        $secondlastchar = $font[$fontlength - 2];
+        // The attributes of the font.
         $attr = '';
+        // Check if the last character is 'i'.
         if ($lastchar == 'i') {
+            // Remove the 'i' from the font name.
             $font = substr($font, 0, -1);
+            // Check if the second last char is b.
             if ($secondlastchar == 'b') {
+                // Remove the 'b' from the font name.
                 $font = substr($font, 0, -1);
                 $attr .= 'B';
             }
             $attr .= 'I';
         } else if ($lastchar == 'b') {
+            // Remove the 'b' from the font name.
             $font = substr($font, 0, -1);
             $attr .= 'B';
         }
@@ -438,7 +381,7 @@ class element_helper {
      * @param string $colour
      * @return bool returns true if the colour is valid, false otherwise
      */
-    public static function validate_colour(string $colour): bool {
+    public static function validate_colour($colour) {
         // List of valid HTML colour names.
         $colournames = [
             'aliceblue', 'antiquewhite', 'aqua', 'aquamarine', 'azure',
@@ -490,13 +433,16 @@ class element_helper {
      * @param int $pageid the id of the page we are adding this element to
      * @return int the element number
      */
-    public static function get_element_sequence(int $pageid): int {
+    public static function get_element_sequence($pageid) {
         global $DB;
 
+        // Set the sequence of the element we are creating.
         $sequence = 1;
+        // Check if there already elements that exist, if so, overwrite value.
         $sql = "SELECT MAX(sequence) as maxsequence
                   FROM {customcert_elements}
                  WHERE pageid = :id";
+        // Get the current max sequence on this page and add 1 to get the new sequence.
         if ($maxseq = $DB->get_record_sql($sql, ['id' => $pageid])) {
             $sequence = $maxseq->maxsequence + 1;
         }
@@ -505,68 +451,12 @@ class element_helper {
     }
 
     /**
-     * Get the issue to render for a user's certificate.
-     *
-     * While a certificate PDF is generated this is the issue chosen for it, so that every element renders the
-     * same issue as the one stored or sent. Otherwise it is the user's preferred issue.
-     *
-     * @param int $customcertid
-     * @param int $userid
-     * @return stdClass|null
-     */
-    public static function get_issue_for_rendering(int $customcertid, int $userid): ?stdClass {
-        $rendering = self::$rendering;
-        if (!$rendering || $rendering['customcertid'] !== $customcertid || $rendering['userid'] !== $userid) {
-            return (new issue_repository())->find_by_user_certificate($customcertid, $userid);
-        }
-
-        if (!$rendering['resolved']) {
-            self::$rendering['issue'] = $rendering['issue'] instanceof Closure
-                ? ($rendering['issue'])()
-                : (new issue_repository())->find_by_user_certificate($customcertid, $userid);
-            self::$rendering['resolved'] = true;
-        }
-
-        return self::$rendering['issue'];
-    }
-
-    /**
-     * Run a callback that renders a user's certificate, showing one issue throughout.
-     *
-     * @param int $customcertid
-     * @param int $userid
-     * @param stdClass|Closure|null $issue The issue to render, a function returning it, or null for the preferred
-     *                                    issue. A function or null is resolved once, when first needed.
-     * @param callable $callback
-     * @return mixed The callback's return value.
-     */
-    public static function with_rendering_issue(
-        int $customcertid,
-        int $userid,
-        stdClass|Closure|null $issue,
-        callable $callback
-    ): mixed {
-        $previous = self::$rendering;
-        self::$rendering = [
-            'customcertid' => $customcertid,
-            'userid' => $userid,
-            'issue' => $issue,
-            'resolved' => $issue instanceof stdClass,
-        ];
-        try {
-            return $callback();
-        } finally {
-            self::$rendering = $previous;
-        }
-    }
-
-    /**
      * Helper function that returns the course id for this element.
      *
      * @param int $elementid The element id
      * @return int The course id
      */
-    public static function get_courseid(int $elementid): int {
+    public static function get_courseid($elementid) {
         global $DB, $SITE;
 
         $sql = "SELECT course
@@ -577,6 +467,7 @@ class element_helper {
                     ON cp.id = ce.pageid
                  WHERE ce.id = :elementid";
 
+        // Check if there is a course associated with this element.
         if ($course = $DB->get_record_sql($sql, ['elementid' => $elementid])) {
             return $course->course;
         } else {
@@ -589,9 +480,9 @@ class element_helper {
      * Helper function that returns the context for this element.
      *
      * @param int $elementid The element id
-     * @return context The context
+     * @return \context The context
      */
-    public static function get_context(int $elementid): context {
+    public static function get_context(int $elementid): \context {
         global $DB;
 
         $sql = "SELECT ct.contextid
@@ -603,7 +494,7 @@ class element_helper {
                  WHERE ce.id = :elementid";
         $contextid = $DB->get_field_sql($sql, ['elementid' => $elementid], MUST_EXIST);
 
-        return context::instance_by_id($contextid);
+        return \context::instance_by_id($contextid);
     }
 
     /**
@@ -611,23 +502,32 @@ class element_helper {
      *
      * @return array the list of element types that can be used.
      */
-    public static function get_available_element_types(): array {
+    public static function get_available_element_types() {
         global $CFG;
 
+        // Array to store the element types.
         $options = [];
 
+        // Check that the directory exists.
         $elementdir = "$CFG->dirroot/mod/customcert/element";
         if (file_exists($elementdir)) {
-            $elementfolders = new DirectoryIterator($elementdir);
+            // Get directory contents.
+            $elementfolders = new \DirectoryIterator($elementdir);
+            // Loop through the elements folder.
             foreach ($elementfolders as $elementfolder) {
+                // If it is not a directory or it is '.' or '..', skip it.
                 if (!$elementfolder->isDir() || $elementfolder->isDot()) {
                     continue;
                 }
+                // Check that the standard class exists, if not we do
+                // not want to display it as an option as it will not work.
                 $foldername = $elementfolder->getFilename();
+                // Get the class name.
                 $classname = '\\customcertelement_' . $foldername . '\\element';
-                // Skip folders without the standard element class, as they would not work.
+                // Ensure the necessary class exists.
                 if (class_exists($classname)) {
-                    if (!is_callable([$classname, 'can_add']) || $classname::can_add()) {
+                    // Additionally, check if the user is allowed to add the element at all.
+                    if ($classname::can_add()) {
                         $component = "customcertelement_{$foldername}";
                         $options[$foldername] = get_string('pluginname', $component);
                     }
@@ -642,12 +542,14 @@ class element_helper {
     /**
      * Helper function to return all the grades items for a given course.
      *
-     * @param stdClass $course The course we want to return the grade items for
+     * @param \stdClass $course The course we want to return the grade items for
      * @return array the array of gradeable items in the course
      */
-    public static function get_grade_items(stdClass $course): array {
+    public static function get_grade_items($course) {
+        // Array to store the grade items.
         $arrgradeitems = [];
 
+        // Get other non-module related grade items.
         if ($gradeitems = \grade_item::fetch_all(['courseid' => $course->id])) {
             foreach ($gradeitems as $gi) {
                 if ($gi->is_course_item()) {
@@ -656,7 +558,7 @@ class element_helper {
 
                 if ($gi->is_external_item()) {
                     $cm = get_coursemodule_from_instance($gi->itemmodule, $gi->iteminstance, $course->id);
-                    $modcontext = context_module::instance($cm->id);
+                    $modcontext = \context_module::instance($cm->id);
                     $modname = format_string($cm->name, true, ['context' => $modcontext]);
                 }
 
@@ -665,6 +567,7 @@ class element_helper {
                     // If we were to change we would need to provide upgrade steps to convert cm->id to gi->id.
                     $arrgradeitems[$cm->id] = get_string('activity', 'mod_customcert') . ' : ' . $gi->get_name();
                 } else if ($gi->is_external_item() && $gi->is_outcome_item()) {
+                    // Get the name of the activity.
                     $optionname = get_string('gradeoutcome', 'mod_customcert') . ' : '  . $modname . " - " . $gi->get_name();
                     $arrgradeitems['gradeitem:' . $gi->id] = $optionname;
                 } else {
@@ -672,6 +575,7 @@ class element_helper {
                 }
             }
 
+            // Alphabetise this.
             asort($arrgradeitems);
         }
 
@@ -684,16 +588,16 @@ class element_helper {
      * @param int $courseid
      * @param int $gradeformat
      * @param int $userid
-     * @return grade_information|false the grade information, or false if there is none.
+     * @return grade_information|bool the grade information, or false if there is none.
      */
-    public static function get_course_grade_info(int $courseid, int $gradeformat, int $userid): grade_information|false {
+    public static function get_course_grade_info($courseid, $gradeformat, $userid) {
         $courseitem = \grade_item::fetch_course_item($courseid);
 
         if (!$courseitem) {
             return false;
         }
 
-        $grade = new grade_grade(['itemid' => $courseitem->id, 'userid' => $userid]);
+        $grade = new \grade_grade(['itemid' => $courseitem->id, 'userid' => $userid]);
 
         return new grade_information(
             $courseitem->get_name(),
@@ -710,21 +614,16 @@ class element_helper {
      * @param int $gradeformat
      * @param int $userid
      * @param int|null $courseid If set, the module must belong to this course.
-     * @return grade_information|false the grade information, or false if there is none.
+     * @return grade_information|bool the grade information, or false if there is none.
      */
-    public static function get_mod_grade_info(
-        int $cmid,
-        int $gradeformat,
-        int $userid,
-        ?int $courseid = null
-    ): grade_information|false {
+    public static function get_mod_grade_info($cmid, $gradeformat, $userid, $courseid = null) {
         global $DB;
 
         if (!$cm = $DB->get_record('course_modules', ['id' => $cmid])) {
             return false;
         }
 
-        if ($courseid !== null && (int)$cm->course !== $courseid) {
+        if ($courseid !== null && (int)$cm->course !== (int)$courseid) {
             return false;
         }
 
@@ -781,14 +680,9 @@ class element_helper {
      * @param int $gradeformat
      * @param int $userid
      * @param int|null $courseid If set, the grade item must belong to this course.
-     * @return grade_information|false the grade information, or false if there is none.
+     * @return grade_information|bool the grade information, or false if there is none.
      */
-    public static function get_grade_item_info(
-        int $gradeitemid,
-        int $gradeformat,
-        int $userid,
-        ?int $courseid = null
-    ): grade_information|false {
+    public static function get_grade_item_info($gradeitemid, $gradeformat, $userid, $courseid = null) {
         $params = ['id' => $gradeitemid];
         if ($courseid !== null) {
             $params['courseid'] = $courseid;
@@ -797,7 +691,7 @@ class element_helper {
             return false;
         }
 
-        $grade = new grade_grade(['itemid' => $gradeitem->id, 'userid' => $userid]);
+        $grade = new \grade_grade(['itemid' => $gradeitem->id, 'userid' => $userid]);
 
         return new grade_information(
             $gradeitem->get_name(),
@@ -901,65 +795,6 @@ class element_helper {
         }
 
         return $certificatedate;
-    }
-
-    /**
-     * Return the list of possible fonts to use.
-     *
-     * @return array
-     */
-    public static function get_fonts(): array {
-        global $CFG;
-
-        require_once($CFG->libdir . '/pdflib.php');
-
-        $arrfonts = [];
-        $pdf = new pdf();
-        $fontfamilies = $pdf->get_font_families();
-        foreach ($fontfamilies as $fontfamily => $fontstyles) {
-            foreach ($fontstyles as $fontstyle) {
-                $fontstyle = strtolower($fontstyle);
-                if ($fontstyle == 'r') {
-                    $filenamewoextension = $fontfamily;
-                } else {
-                    $filenamewoextension = $fontfamily . $fontstyle;
-                }
-                $fullpath = TCPDF_FONTS::_getfontpath() . $filenamewoextension;
-                // The included font definition file sets $name and, for some fonts, $displayname.
-                $name = null;
-                $displayname = null;
-                // Some TCPDF font files include files that are not present, so warnings must be suppressed.
-                @include($fullpath . '.php');
-                if (is_null($name)) {
-                    continue;
-                }
-                if (is_null($displayname)) {
-                    // Format the font name, so "FontName-Style" becomes "Font Name - Style".
-                    $displayname = preg_replace("/([a-z])([A-Z])/", "$1 $2", $name);
-                    $displayname = preg_replace("/([a-zA-Z])-([a-zA-Z])/", "$1 - $2", $displayname);
-                }
-
-                $arrfonts[$filenamewoextension] = $displayname;
-            }
-        }
-        ksort($arrfonts);
-
-        return $arrfonts;
-    }
-
-    /**
-     * Return the list of possible font sizes to use.
-     *
-     * @return array
-     */
-    public static function get_font_sizes(): array {
-        $sizes = [];
-
-        for ($i = 1; $i <= 200; $i++) {
-            $sizes[$i] = $i;
-        }
-
-        return $sizes;
     }
 
     /**

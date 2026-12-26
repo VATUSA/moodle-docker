@@ -22,29 +22,9 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_expiry;
 
-use mod_customcert\element as base_element;
-use core_date;
-use DateTimeImmutable;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\preparable_form_interface;
-use mod_customcert\element\stylable_payload;
-use mod_customcert\element\validatable_element_interface;
 use mod_customcert\element_helper;
-use mod_customcert\service\certificate_repository;
-use mod_customcert\service\element_factory;
-use mod_customcert\service\element_renderer;
-use mod_customcert\service\element_repository;
-use mod_customcert\service\issue_repository;
-use MoodleQuickForm;
-use pdf;
-use restore_customcert_activity_task;
-use stdClass;
-use mod_customcert\element\restorable_element_interface;
 
 /**
  * The customcert element expiry's core interaction API.
@@ -53,61 +33,47 @@ use mod_customcert\element\restorable_element_interface;
  * @copyright  2024 Leon Stringer <leon.stringer@ntlworld.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    preparable_form_interface,
-    renderable_element_interface,
-    restorable_element_interface,
-    validatable_element_interface
-{
+class element extends \mod_customcert\element {
     /**
      * Date - Relative expiry date of 1 year
      */
-    private const string EXPIRY_ONE = '-8';
+    private const EXPIRY_ONE = '-8';
 
     /**
      * Date - Relative expiry date of 2 year
      */
-    private const string EXPIRY_TWO = '-9';
+    private const EXPIRY_TWO = '-9';
 
     /**
      * Date - Relative expiry date of 3 year
      */
-    private const string EXPIRY_THREE = '-10';
+    private const EXPIRY_THREE = '-10';
 
     /**
      * Date - Relative expiry date of 4 year
      */
-    private const string EXPIRY_FOUR = '-11';
+    private const EXPIRY_FOUR = '-11';
 
     /**
      * Date - Relative expiry date of 5 year
      */
-    private const string EXPIRY_FIVE = '-12';
+    private const EXPIRY_FIVE = '-12';
 
-    /**
-     * Date - Custom interval, configured using a value and a unit.
-     */
-    public const string EXPIRY_CUSTOM = '-13';
-
-    /** @var string Custom interval unit - days. */
-    public const string UNIT_DAYS = 'days';
-
-    /** @var string Custom interval unit - months. */
-    public const string UNIT_MONTHS = 'months';
-
-    /** @var string Custom interval unit - years. */
-    public const string UNIT_YEARS = 'years';
-
-    /** @var array Maximum custom interval value allowed for each unit. */
-    private const array MAX_INTERVAL = [
-        self::UNIT_DAYS => 36500,
-        self::UNIT_MONTHS => 1200,
-        self::UNIT_YEARS => 100,
+    /** @var array Map EXPIRY_ consts to strtotime()'s $datetime param. */
+    private array $relative = [
+        self::EXPIRY_ONE => '+1 year',
+        self::EXPIRY_TWO => '+2 years',
+        self::EXPIRY_THREE => '+3 years',
+        self::EXPIRY_FOUR => '+4 years',
+        self::EXPIRY_FIVE => '+5 years',
     ];
 
-    #[\Override]
-    public function build_form(MoodleQuickForm $mform): void {
+    /**
+     * This function renders the form elements when adding a customcert element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function render_form_elements($mform) {
         global $CFG, $COURSE;
 
         $dateoptions[self::EXPIRY_ONE] = get_string('expirydateone', 'customcertelement_expiry');
@@ -115,321 +81,176 @@ class element extends base_element implements
         $dateoptions[self::EXPIRY_THREE] = get_string('expirydatethree', 'customcertelement_expiry');
         $dateoptions[self::EXPIRY_FOUR] = get_string('expirydatefour', 'customcertelement_expiry');
         $dateoptions[self::EXPIRY_FIVE] = get_string('expirydatefive', 'customcertelement_expiry');
-        $dateoptions[self::EXPIRY_CUSTOM] = get_string('expirydatecustom', 'customcertelement_expiry');
-
-        $startdates['award'] = get_string('awarddate', 'customcertelement_expiry');
-        if ($CFG->enablecompletion && ($COURSE->id == SITEID || $COURSE->enablecompletion)) {
-            $startdates['coursecomplete'] = get_string('completiondate', 'customcertelement_expiry');
-        }
 
         $mform->addElement('select', 'dateitem', get_string('dateitem', 'customcertelement_expiry'), $dateoptions);
         $mform->addHelpButton('dateitem', 'dateitem', 'customcertelement_expiry');
 
-        $mform->addElement('text', 'intervalvalue', get_string('intervalvalue', 'customcertelement_expiry'), ['size' => 5]);
-        // PARAM_INT would truncate input such as "1.5" to 1 before validate() sees it.
-        $mform->setType('intervalvalue', PARAM_RAW);
-        $mform->setDefault('intervalvalue', 1);
-        $mform->hideIf('intervalvalue', 'dateitem', 'neq', self::EXPIRY_CUSTOM);
-
-        $unitoptions = [
-            self::UNIT_DAYS => get_string('unitdays', 'customcertelement_expiry'),
-            self::UNIT_MONTHS => get_string('unitmonths', 'customcertelement_expiry'),
-            self::UNIT_YEARS => get_string('unityears', 'customcertelement_expiry'),
-        ];
-        $mform->addElement('select', 'intervalunit', get_string('intervalunit', 'customcertelement_expiry'), $unitoptions);
-        $mform->setDefault('intervalunit', self::UNIT_MONTHS);
-        $mform->hideIf('intervalunit', 'dateitem', 'neq', self::EXPIRY_CUSTOM);
-
-        $mform->addElement(
-            'select',
-            'dateformat',
-            get_string('dateformat', 'customcertelement_expiry'),
-            self::get_date_formats()
-        );
+        $mform->addElement('select', 'dateformat', get_string('dateformat', 'customcertelement_expiry'), self::get_date_formats());
         $mform->addHelpButton('dateformat', 'dateformat', 'customcertelement_expiry');
+
+        $startdates['award'] = get_string('awarddate', 'customcertelement_expiry');
+
+        if ($CFG->enablecompletion && ($COURSE->id == SITEID || $COURSE->enablecompletion)) {
+            $startdates['coursecomplete'] = get_string('completiondate', 'customcertelement_expiry');
+        }
 
         $mform->addElement('select', 'startfrom', get_string('startfrom', 'customcertelement_expiry'), $startdates);
         $mform->addHelpButton('startfrom', 'startfrom', 'customcertelement_expiry');
 
-        element_helper::render_common_form_elements($mform, $this->showposxy);
+        parent::render_form_elements($mform);
     }
 
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        $data = [
-            'dateitem' => (string)($formdata->dateitem ?? ''),
-            'dateformat' => (string)($formdata->dateformat ?? ''),
-            'startfrom' => (string)($formdata->startfrom ?? ''),
+    /**
+     * This will handle how form data will be saved into the data column in the
+     * customcert_elements table.
+     *
+     * @param \stdClass $data the form data
+     * @return string the json encoded array
+     */
+    public function save_unique_data($data) {
+        // Array of data we will be storing in the database.
+        $arrtostore = [
+            'dateitem' => $data->dateitem,
+            'dateformat' => $data->dateformat,
+            'startfrom' => $data->startfrom,
         ];
 
-        // Only custom intervals store their configuration, so legacy payloads are unchanged.
-        if ($data['dateitem'] === self::EXPIRY_CUSTOM) {
-            $data['intervalvalue'] = (int)($formdata->intervalvalue ?? 0);
-            $data['intervalunit'] = (string)($formdata->intervalunit ?? '');
-        }
-
-        return array_merge($data, stylable_payload::from_form($formdata)->to_array());
+        // Encode these variables before saving into the DB.
+        return json_encode($arrtostore);
     }
 
     /**
-     * Validates the custom interval settings; other expiry options need no validation.
+     * Handles rendering the element on the pdf.
      *
-     * @param array $data Submitted form data
-     * @return array<string,string> Errors keyed by form field name
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
      */
-    #[\Override]
-    public function validate(array $data): array {
-        if (($data['dateitem'] ?? '') !== self::EXPIRY_CUSTOM) {
-            return [];
-        }
+    public function render($pdf, $preview, $user) {
+        global $DB;
 
-        return self::validate_interval($data['intervalvalue'] ?? null, $data['intervalunit'] ?? null);
-    }
-
-    /**
-     * Validate a custom interval. This is the single source of the interval rules, used by the
-     * form, template imports and expiry calculations.
-     *
-     * @param mixed $value The interval length, a whole number from 1 up to the maximum for the unit
-     * @param mixed $unit One of the UNIT_* constants
-     * @return array<string,string> Localised errors keyed by form field name, empty if valid
-     */
-    public static function validate_interval(mixed $value, mixed $unit): array {
-        if (!is_string($unit) || !isset(self::MAX_INTERVAL[$unit])) {
-            return ['intervalunit' => get_string('errorinvalidunit', 'customcertelement_expiry')];
-        }
-
-        $max = self::MAX_INTERVAL[$unit];
-        // FILTER_VALIDATE_INT rejects fractions such as "1.5", unlike an (int) cast.
-        $int = is_bool($value) ? false : filter_var($value, FILTER_VALIDATE_INT);
-        if ($int === false || $int < 1 || $int > $max) {
-            return ['intervalvalue' => get_string('errorinvalidinterval', 'customcertelement_expiry', $max)];
-        }
-
-        return [];
-    }
-
-    #[\Override]
-    public function prepare_form(MoodleQuickForm $mform): void {
-        if (!empty($this->get_data())) {
-            $payload = $this->get_payload();
-            if (isset($payload['dateitem'])) {
-                $mform->getElement('dateitem')->setValue($payload['dateitem']);
-            }
-            if (isset($payload['dateformat'])) {
-                $mform->getElement('dateformat')->setValue($payload['dateformat']);
-            }
-            if (isset($payload['startfrom'])) {
-                $mform->getElement('startfrom')->setValue($payload['startfrom']);
-            }
-            if (isset($payload['intervalvalue'])) {
-                $mform->getElement('intervalvalue')->setValue($payload['intervalvalue']);
-            }
-            if (isset($payload['intervalunit'])) {
-                $mform->getElement('intervalunit')->setValue($payload['intervalunit']);
-            }
-        }
-    }
-
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
             return;
         }
 
-        $payload = $this->get_payload();
-        $dateformat = $payload['dateformat'] ?? '';
-        $dateitem = $payload['dateitem'] ?? '';
-        $date = $this->expiry((int) $user->id, $preview);
+        $courseid = element_helper::get_courseid($this->id);
+        $dateinfo = json_decode($this->get_data());
+        $dateformat = $dateinfo->dateformat;
+        $dateitem = $dateinfo->dateitem;
+        $date = $this->expiry($user->id, $preview);
 
+        // Ensure that a date has been set.
         if (!empty($date)) {
-            $content = '';
             if ($dateformat == 'validfor') {
-                if ($dateitem == self::EXPIRY_CUSTOM) {
-                    $content = $this->get_validfor_string($payload);
-                } else if ($dateitem == self::EXPIRY_ONE) {
-                    $content = 'Valid for 1 year';
+                if ($dateitem == self::EXPIRY_ONE) {
+                    element_helper::render_content($pdf, $this, 'Valid for 1 year');
                 } else if ($dateitem == self::EXPIRY_TWO) {
-                    $content = 'Valid for 2 years';
+                    element_helper::render_content($pdf, $this, 'Valid for 2 years');
                 } else if ($dateitem == self::EXPIRY_THREE) {
-                    $content = 'Valid for 3 years';
+                    element_helper::render_content($pdf, $this, 'Valid for 3 years');
                 } else if ($dateitem == self::EXPIRY_FOUR) {
-                    $content = 'Valid for 4 years';
+                    element_helper::render_content($pdf, $this, 'Valid for 4 years');
                 } else if ($dateitem == self::EXPIRY_FIVE) {
-                    $content = 'Valid for 5 years';
+                    element_helper::render_content($pdf, $this, 'Valid for 5 years');
                 }
             } else {
-                $content = element_helper::get_date_format_string($date, (string)$dateformat);
-            }
-
-            if (!empty($content)) {
-                if ($renderer) {
-                    $renderer->render_content($this, $content);
-                } else {
-                    element_helper::render_content($pdf, $this, $content);
-                }
+                element_helper::render_content($pdf, $this, element_helper::get_date_format_string($date, $dateformat));
             }
         }
     }
 
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
+    /**
+     * Render the element in html.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     *
+     * @return string the html
+     */
+    public function render_html() {
+        // If there is no element data, we have nothing to display.
         if (empty($this->get_data())) {
-            return '';
+            return;
         }
 
-        $payload = $this->get_payload();
-        $dateformat = $payload['dateformat'] ?? '';
-        $dateitem = $payload['dateitem'] ?? '';
+        // Decode the information stored in the database.
+        $dateinfo = json_decode($this->get_data());
+        $dateformat = $dateinfo->dateformat;
+        $dateitem = $dateinfo->dateitem;
 
-        $content = '';
         if ($dateformat == 'validfor') {
-            if ($dateitem == self::EXPIRY_CUSTOM) {
-                $content = $this->get_validfor_string($payload);
-            } else if ($dateitem == self::EXPIRY_ONE) {
-                $content = get_string('validfor1year', 'customcertelement_expiry');
+            if ($dateitem == self::EXPIRY_ONE) {
+                return element_helper::render_html_content($this, get_string('validfor1year', 'customcertelement_expiry'));
             } else if ($dateitem == self::EXPIRY_TWO) {
-                $content = get_string('validfor2years', 'customcertelement_expiry');
+                return element_helper::render_html_content($this, get_string('validfor2years', 'customcertelement_expiry'));
             } else if ($dateitem == self::EXPIRY_THREE) {
-                $content = get_string('validfor3years', 'customcertelement_expiry');
+                return element_helper::render_html_content($this, get_string('validfor3years', 'customcertelement_expiry'));
             } else if ($dateitem == self::EXPIRY_FOUR) {
-                $content = get_string('validfor4years', 'customcertelement_expiry');
+                return element_helper::render_html_content($this, get_string('validfor4years', 'customcertelement_expiry'));
             } else if ($dateitem == self::EXPIRY_FIVE) {
-                $content = get_string('validfor5years', 'customcertelement_expiry');
+                return element_helper::render_html_content($this, get_string('validfor5years', 'customcertelement_expiry'));
             }
         } else {
-            $date = self::calculate_expiry_time(time(), $payload);
-            $content = $date ? element_helper::get_date_format_string($date, (string)$dateformat) : '';
+            return element_helper::render_html_content($this, element_helper::get_date_format_string(
+                strtotime($this->relative[$dateitem], time()),
+                $dateformat
+            ));
         }
-
-        if (empty($content)) {
-            return '';
-        }
-
-        if ($renderer) {
-            return (string) $renderer->render_content($this, $content);
-        }
-
-        return element_helper::render_html_content($this, $content);
     }
 
+    /**
+     * Sets the data on the form when editing an element.
+     *
+     * @param \MoodleQuickForm $mform the edit_form instance
+     */
+    public function definition_after_data($mform) {
+        // Set the item and format for this element.
+        if (!empty($this->get_data())) {
+            $dateinfo = json_decode($this->get_data());
+
+            $element = $mform->getElement('dateitem');
+            $element->setValue($dateinfo->dateitem);
+
+            $element = $mform->getElement('dateformat');
+            $element->setValue($dateinfo->dateformat);
+
+            $element = $mform->getElement('startfrom');
+            $element->setValue($dateinfo->startfrom);
+        }
+
+        parent::definition_after_data($mform);
+    }
 
     /**
-     * Remaps a stored 'gradeitem:<id>' date item to the restored grade item.
+     * This function is responsible for handling the restoration process of the element.
      *
-     * Other date items, such as the relative expiry constants and custom intervals, are not
-     * course-specific and are left unchanged. This preserves legacy payloads that reference a grade item.
+     * We will want to update the course module the date element is pointing to as it will
+     * have changed in the course restore.
      *
-     * @param restore_customcert_activity_task $restore
+     * @param \restore_customcert_activity_task $restore
      */
-    #[\Override]
-    public function after_restore_from_backup(restore_customcert_activity_task $restore): void {
+    public function after_restore($restore) {
         global $DB;
 
-        $data = $this->get_payload();
-        if (!empty($data['dateitem']) && strpos((string)$data['dateitem'], 'gradeitem:') === 0) {
-            $oldid = str_replace('gradeitem:', '', (string)$data['dateitem']);
-            $newid = $restore->get_mappingid('grade_item', (int)$oldid);
-            if ($newid) {
-                $data['dateitem'] = 'gradeitem:' . $newid;
-                $DB->set_field('customcert_elements', 'data', json_encode($data), ['id' => $this->get_id()]);
+        $dateinfo = json_decode($this->get_data());
+
+        $isgradeitem = false;
+        $oldid = $dateinfo->dateitem;
+        if (strpos($dateinfo->dateitem, 'gradeitem:') === 0) {
+            $isgradeitem = true;
+            $oldid = str_replace('gradeitem:', '', $dateinfo->dateitem);
+        }
+
+        $itemname = $isgradeitem ? 'grade_item' : 'course_module';
+        if ($newitem = \restore_dbops::get_backup_ids_record($restore->get_restoreid(), $itemname, $oldid)) {
+            $dateinfo->dateitem = '';
+            if ($isgradeitem) {
+                $dateinfo->dateitem = 'gradeitem:';
             }
+            $dateinfo->dateitem = $dateinfo->dateitem . $newitem->newitemid;
+            $DB->set_field('customcert_elements', 'data', $this->save_unique_data($dateinfo), ['id' => $this->get_id()]);
         }
-    }
-
-    /**
-     * Returns the "Valid for ..." text for a custom interval.
-     *
-     * @param array $payload The element payload
-     * @return string The text, or an empty string if the interval is invalid
-     */
-    private function get_validfor_string(array $payload): string {
-        $interval = self::get_custom_interval($payload);
-        if ($interval === null) {
-            return '';
-        }
-
-        // Strings are 'validforcustomday', 'validforcustomdays', etc.
-        $unit = $interval['value'] === 1 ? rtrim($interval['unit'], 's') : $interval['unit'];
-
-        return get_string('validforcustom' . $unit, 'customcertelement_expiry', $interval['value']);
-    }
-
-    /**
-     * Returns the validated custom interval from the payload.
-     *
-     * @param array $payload The element payload
-     * @return array|null Array with 'value' (int) and 'unit' (string), or null if missing or invalid
-     */
-    private static function get_custom_interval(array $payload): ?array {
-        $value = $payload['intervalvalue'] ?? null;
-        $unit = $payload['intervalunit'] ?? null;
-        if (self::validate_interval($value, $unit) !== []) {
-            return null;
-        }
-
-        return ['value' => (int)$value, 'unit' => $unit];
-    }
-
-    /**
-     * Calculate an expiry timestamp from a start time and an element payload.
-     *
-     * Used for PDF rendering, previews and reporting. Calculations use the site's server timezone,
-     * as strtotime() does, so the result never depends on the user viewing the certificate.
-     *
-     * The 1-5 year options keep their historical strtotime() behaviour, so 29 February + 1 year is
-     * 1 March. Custom month/year intervals are instead clamped to the last day of the target month
-     * (for example, 31 January + 1 month = 28 or 29 February, 29 February + 1 year = 28 February).
-     * Custom intervals keep the wall-clock time of day in the server timezone, with PHP's normalisation
-     * where that time is not unique: a local time skipped by a spring clock change moves forward by the
-     * length of the gap (01:30 becomes 02:30), and a local time repeated by an autumn clock change
-     * resolves to one of the two occurrences, depending on the UTC offset of the start time. The result
-     * is always the same for a given start timestamp and server timezone.
-     *
-     * The returned timestamp is deterministic, but the calendar date displayed for it is not: like the
-     * other date elements, the PDF, verification page and reports format it with userdate(), so it
-     * follows the timezone of the viewing user.
-     *
-     * @param int $starttime Unix timestamp to calculate from
-     * @param array $payload The element payload
-     * @return int Unix timestamp, or 0 if the configuration is missing or invalid
-     */
-    public static function calculate_expiry_time(int $starttime, array $payload): int {
-        $dateitem = (string)($payload['dateitem'] ?? '');
-
-        if ($dateitem !== self::EXPIRY_CUSTOM) {
-            $relative = [
-                self::EXPIRY_ONE => '+1 year',
-                self::EXPIRY_TWO => '+2 years',
-                self::EXPIRY_THREE => '+3 years',
-                self::EXPIRY_FOUR => '+4 years',
-                self::EXPIRY_FIVE => '+5 years',
-            ];
-            if (!isset($relative[$dateitem])) {
-                return 0;
-            }
-            return (int)strtotime($relative[$dateitem], $starttime);
-        }
-
-        $interval = self::get_custom_interval($payload);
-        if ($interval === null) {
-            return 0;
-        }
-
-        $start = (new DateTimeImmutable('@' . $starttime))->setTimezone(core_date::get_server_timezone_object());
-
-        if ($interval['unit'] === self::UNIT_DAYS) {
-            return $start->modify('+' . $interval['value'] . ' days')->getTimestamp();
-        }
-
-        $months = $interval['unit'] === self::UNIT_YEARS ? $interval['value'] * 12 : $interval['value'];
-        $total = ((int)$start->format('Y') * 12) + ((int)$start->format('n') - 1) + $months;
-        $year = intdiv($total, 12);
-        $month = ($total % 12) + 1;
-        $lastday = (int)$start->setDate($year, $month, 1)->format('t');
-        $day = min((int)$start->format('j'), $lastday);
-
-        return $start->setDate($year, $month, $day)->getTimestamp();
     }
 
     /**
@@ -437,7 +258,7 @@ class element extends base_element implements
      *
      * @return array the list of date formats
      */
-    public static function get_date_formats(): array {
+    private static function get_date_formats(): array {
         $dateformats = element_helper::get_date_formats();
         $dateformats['validfor'] = get_string('validfor', 'customcertelement_expiry');
 
@@ -452,17 +273,19 @@ class element extends base_element implements
      * expiry date from now, false otherwise.
      * @return int Timestamp in Unix format (number of seconds since epoch).
      */
-    private function expiry(int $userid, bool $preview = false): int {
+    private function expiry($userid, $preview = false) {
         global $DB;
 
-        $payload = $this->get_payload();
-        $startfrom = $payload['startfrom'] ?? '';
+        $dateinfo = json_decode($this->get_data());
+        $dateitem = $dateinfo->dateitem;
+        $startfrom = $dateinfo->startfrom;
         $starttime = null;
 
         if ($preview) {
             $starttime = time();
         } else if ($startfrom == 'coursecomplete') {
-            $courseid = element_helper::get_courseid($this->id);
+            $courseid = \mod_customcert\element_helper::get_courseid($this->id);
+            // Get the last completion date.
             $sql = "SELECT MAX(c.timecompleted) as timecompleted
                       FROM {course_completions} c
                      WHERE c.userid = :userid
@@ -474,16 +297,25 @@ class element extends base_element implements
             }
         } else {
             // Expiry date calculated from certificate award date.
-            $customcert = (new certificate_repository())->get_by_page_id_or_fail($this->get_pageid());
-            $issue = element_helper::get_issue_for_rendering((int)$customcert->id, (int)$userid);
-            $starttime = $issue ? $issue->timecreated : null;
+            // Get the page.
+            $page = $DB->get_record('customcert_pages', ['id' => $this->get_pageid()], '*', MUST_EXIST);
+            // Get the customcert this page belongs to.
+            $customcert = $DB->get_record('customcert', ['templateid' => $page->templateid], '*', MUST_EXIST);
+            // Now we can get the issue for this user.
+            $issue = $DB->get_record(
+                'customcert_issues',
+                ['userid' => $userid, 'customcertid' => $customcert->id],
+                '*',
+                IGNORE_MULTIPLE
+            );
+            $starttime = $issue->timecreated;
         }
 
         if (is_null($starttime)) {
             return 0;
         }
 
-        return self::calculate_expiry_time((int) $starttime, $payload);
+        return strtotime($this->relative[$dateitem], $starttime);
     }
 
     /**
@@ -494,8 +326,13 @@ class element extends base_element implements
      * can show an expiry date for reports), false otherwise.
      */
     public static function has_expiry($customcertid): bool {
-        $repository = new element_repository(element_factory::build_with_defaults());
-        return $repository->exists_of_type_for_certificate((int)$customcertid, 'expiry');
+        global $DB;
+        $sql = "SELECT e.id
+                  FROM {customcert_elements} e
+                  JOIN {customcert_pages} p ON e.pageid = p.id
+                  JOIN {customcert} c ON p.templateid = c.templateid
+                 WHERE element = 'expiry' AND c.id = :customcertid";
+        return !empty($DB->get_records_sql($sql, ['customcertid' => $customcertid]));
     }
 
     /**
@@ -503,13 +340,12 @@ class element extends base_element implements
      *
      * @param int $customcertid The certificate.
      * @param int $userid The user who has been awarded this certificate.
-     * @param int|null $issueid The user's issue to calculate the expiry of, or null for the preferred issue.
      * @return string HTML fragment, for example, '<span
      * class="customcertelement-expiry ok">Monday, 6 July 2026, 2:40 PM</span>'
      */
-    public static function get_expiry_html(int $customcertid, int $userid, ?int $issueid = null): string {
+    public static function get_expiry_html(int $customcertid, int $userid): string {
         global $OUTPUT;
-        $expiry = self::get_expiry_date($customcertid, $userid, $issueid);
+        $expiry = self::get_expiry_date($customcertid, $userid);
 
         // This can happen if the 'startfrom' date is course completion and the
         // student hasn't completed the course but has been awarded a
@@ -518,7 +354,7 @@ class element extends base_element implements
             return '';
         }
 
-        $data = new stdClass();
+        $data = new \stdClass();
         $data->date = userdate($expiry);
         $expired = ($expiry - time()) / DAYSECS;
 
@@ -543,30 +379,21 @@ class element extends base_element implements
      *
      * @param int $customcertid The certificate.
      * @param int $userid The user who has been awarded this certificate.
-     * @param int|null $issueid The user's issue to calculate the expiry of, or null for the preferred issue.
-     * @return int Timestamp in Unix format (number of seconds since epoch), or 0 if the certificate has no
-     * expiry element or the issue is not the user's issue of this certificate.
+     * @return int Timestamp in Unix format (number of seconds since epoch).
      */
-    public static function get_expiry_date(int $customcertid, int $userid, ?int $issueid = null): int {
+    public static function get_expiry_date(int $customcertid, int $userid): int {
+        global $DB;
+        $sql = "SELECT e.*
+                  FROM {customcert_elements} e
+                  JOIN {customcert_pages} p ON e.pageid = p.id
+                  JOIN {customcert} c ON p.templateid = c.templateid
+                 WHERE element = 'expiry' AND c.id = :customcertid";
+
         // As it's permitted to have more than one expiry element on a
-        // certificate we use the first returned by the database to calculate the
+        // certificate we use the first returned by this query to calculate the
         // expiry date for reporting.
-        $repository = new element_repository(element_factory::build_with_defaults());
-        $record = $repository->find_first_of_type_for_certificate($customcertid, 'expiry');
-        if (!$record) {
-            return 0;
-        }
-
-        $element = new self($record);
-        if ($issueid === null) {
-            return $element->expiry($userid);
-        }
-
-        $issue = (new issue_repository())->find_by_id_for_user_certificate($issueid, $customcertid, $userid);
-        if (!$issue) {
-            return 0;
-        }
-
-        return element_helper::with_rendering_issue($customcertid, $userid, $issue, fn(): int => $element->expiry($userid));
+        $expirydata = $DB->get_records_sql($sql, ['customcertid' => $customcertid], 0, 1);
+        $element = new self(reset($expirydata));
+        return $element->expiry($userid);
     }
 }

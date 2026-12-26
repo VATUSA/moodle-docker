@@ -22,18 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-declare(strict_types=1);
-
 namespace customcertelement_categoryname;
-
-use mod_customcert\element as base_element;
-use mod_customcert\element\persistable_element_interface;
-use mod_customcert\element\renderable_element_interface;
-use mod_customcert\element\stylable_payload;
-use mod_customcert\element_helper;
-use mod_customcert\service\element_renderer;
-use pdf;
-use stdClass;
 
 /**
  * The customcert element categoryname's core interaction API.
@@ -42,30 +31,28 @@ use stdClass;
  * @copyright  2013 Mark Nelson <mdjnelson@gmail.com>
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-class element extends base_element implements
-    persistable_element_interface,
-    renderable_element_interface
-{
-    #[\Override]
-    public function build_form(\MoodleQuickForm $mform): void {
-        element_helper::render_common_form_elements($mform, $this->showposxy);
-    }
-    #[\Override]
-    public function render(pdf $pdf, bool $preview, stdClass $user, ?element_renderer $renderer = null): void {
-        if ($renderer) {
-            $renderer->render_content($this, $this->get_category_name());
-        } else {
-            element_helper::render_content($pdf, $this, $this->get_category_name());
-        }
+class element extends \mod_customcert\element {
+    /**
+     * Handles rendering the element on the pdf.
+     *
+     * @param \pdf $pdf the pdf object
+     * @param bool $preview true if it is a preview, false otherwise
+     * @param \stdClass $user the user we are rendering this for
+     */
+    public function render($pdf, $preview, $user) {
+        \mod_customcert\element_helper::render_content($pdf, $this, $this->get_category_name());
     }
 
-    #[\Override]
-    public function render_html(?element_renderer $renderer = null): string {
-        if ($renderer) {
-            return (string) $renderer->render_content($this, $this->get_category_name());
-        }
-
-        return element_helper::render_html_content($this, $this->get_category_name());
+    /**
+     * Render the element in html.
+     *
+     * This function is used to render the element when we are using the
+     * drag and drop interface to position it.
+     *
+     * @return string the html
+     */
+    public function render_html() {
+        return \mod_customcert\element_helper::render_html_content($this, $this->get_category_name());
     }
 
     /**
@@ -76,10 +63,11 @@ class element extends base_element implements
     protected function get_category_name(): string {
         global $DB, $SITE;
 
-        $courseid = element_helper::get_courseid($this->get_id());
+        $courseid = \mod_customcert\element_helper::get_courseid($this->get_id());
         $course = get_course($courseid);
-        $context = element_helper::get_context($this->get_id());
+        $context = \mod_customcert\element_helper::get_context($this->get_id());
 
+        // Check that there is a course category available.
         if (!empty($course->category)) {
             $categoryname = $DB->get_field('course_categories', 'name', ['id' => $course->category], MUST_EXIST);
         } else {
@@ -88,16 +76,5 @@ class element extends base_element implements
         }
 
         return format_string($categoryname, true, ['context' => $context]);
-    }
-
-    /**
-     * Persists only the common style fields; this element has no custom payload.
-     *
-     * @param stdClass $formdata
-     * @return array
-     */
-    #[\Override]
-    public function normalise_data(stdClass $formdata): array {
-        return stylable_payload::from_form($formdata)->to_array();
     }
 }

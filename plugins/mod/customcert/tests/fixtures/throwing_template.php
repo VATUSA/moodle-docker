@@ -14,8 +14,6 @@
 // You should have received a copy of the GNU General Public License
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
-declare(strict_types=1);
-
 namespace mod_customcert\tests\fixtures;
 
 use mod_customcert\template;
@@ -38,8 +36,7 @@ class throwing_template extends template {
      *
      * @return \context
      */
-    #[\Override]
-    public function get_context(): \context {
+    public function get_context() {
         if (current_language() !== 'en') {
             throw new \LogicException(
                 'Expected PDF generation to switch the runtime language to en.'
