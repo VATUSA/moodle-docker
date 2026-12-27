@@ -1,0 +1,115 @@
+// VATUSA Academy theme: rules, loaded after Boost's preset.
+
+// Moodle's design-system components (the primary navigation pills, for example) take their font
+// from this variable, not from Bootstrap's.
+html:root {
+    --mds-font-family-base: #{inspect($font-family-sans-serif)};
+}
+
+// Navbar: like vatusa.net's header (light card colour, thin border, soft shadow), plus a thin
+// Red strip along the top, the brand guide's single Red accent.
+.navbar.fixed-top.bg-body {
+    background-color: rgba($vatusa-card, .95) !important;
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid $vatusa-border;
+    box-shadow: inset 0 3px 0 $vatusa-red, 0 1px 2px rgba($vatusa-ink, .06);
+}
+
+.navbar.fixed-top .navbar-brand {
+    .logo {
+        height: 30px;
+        width: auto;
+        max-height: none;
+    }
+
+    .vatusa-brand-divider {
+        width: 1px;
+        height: 26px;
+        margin: 0 .75rem;
+        background-color: $vatusa-border;
+    }
+
+    .vatusa-brand-name {
+        font-family: $vatusa-font-headings;
+        font-weight: 600;
+        font-size: 1.2rem;
+        line-height: 1;
+        color: $vatusa-dark-blue;
+    }
+}
+
+// Primary navigation pills: brand colours instead of the design system's greys and blue. The
+// selected item keeps its dot, in Red.
+.primary-navigation {
+    --mds-text-subtle: #{$vatusa-blue-grey};
+    --mds-text-default: #{$vatusa-dark-blue};
+    --mds-bg-nav-pill-hover: #{$vatusa-muted};
+    --mds-bg-nav-pill-selected: #{$vatusa-muted};
+    --mds-bg-nav-pill-pressed: #{$vatusa-border};
+    --mds-bg-interactive-primary-default: #{$vatusa-red};
+}
+
+// Buttons: Bootstrap darkens Dark Blue on hover, which is barely visible. Use Blue Grey.
+.btn-primary {
+    --#{$prefix}btn-hover-bg: #{$vatusa-blue-grey};
+    --#{$prefix}btn-hover-border-color: #{$vatusa-blue-grey};
+    --#{$prefix}btn-active-bg: #{$vatusa-blue-grey};
+    --#{$prefix}btn-active-border-color: #{$vatusa-blue-grey};
+}
+
+// Login page, left panel: the alternate logo on plain Dark Blue, "Academy" in white, one short
+// Red strip.
+.login-layout-left-content.vatusa-login-panel {
+    background-color: transparent;
+    color: $white;
+    max-width: 460px;
+    padding: 0;
+    margin-bottom: 0;
+
+    .vatusa-login-logo {
+        display: block;
+        width: 320px;
+        max-width: 100%;
+        height: auto;
+        margin: 0 auto 2.5rem;
+    }
+
+    .vatusa-login-title {
+        font-family: $vatusa-font-headings;
+        font-weight: 600;
+        font-size: 2.75rem;
+        color: $white;
+        margin-bottom: 1rem;
+    }
+
+    .vatusa-accent-strip {
+        display: block;
+        width: 64px;
+        height: 4px;
+        margin: 0 auto 1.25rem;
+        border-radius: 2px;
+        background-color: $vatusa-red;
+    }
+
+    .vatusa-login-text {
+        font-size: 1.1rem;
+        margin-bottom: 0;
+    }
+
+    .vatusa-login-instructions {
+        color: $white;
+    }
+}
+
+// Login page, form side: the full-colour logo at a sensible size. On wide screens the left
+// panel already shows the logo, so hide this one there.
+.pagelayout-login #loginlogo #logoimage {
+    height: 56px;
+    width: auto;
+}
+
+@include media-breakpoint-up(lg) {
+    .pagelayout-login #loginlogo.d-flex {
+        display: none !important;
+    }
+}

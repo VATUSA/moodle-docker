@@ -1,0 +1,45 @@
+// VATUSA Academy theme: variables, loaded before Boost's preset.
+//
+// Colours are the VATUSA Brand Guide (Summer 2026) palette. The guide defines no neutrals, so
+// those follow vatusa.net. Everything uses !default, so the theme's "Raw initial SCSS" setting
+// can override it.
+
+// Brand palette.
+$vatusa-dark-blue:  #002647 !default;
+$vatusa-red:        #b22234 !default;
+$vatusa-blue-grey:  #34495e !default;
+$vatusa-light-blue: #9fc6e0 !default;
+
+// Neutrals from vatusa.net.
+$vatusa-page-bg:    #f9fbfc !default; // page background
+$vatusa-card:       #f1f7f8 !default; // header and panels
+$vatusa-muted:      #e1eaec !default; // hover and selected fills, light borders
+$vatusa-border:     #bcc6c9 !default; // header border
+$vatusa-ink:        #00101d !default; // body text
+
+// Links: a mix of the two brand blues. 5.4:1 on white and 3.6:1 against body text, so they
+// meet WCAG AA as text and stand out from the text around them.
+$vatusa-link: mix($vatusa-light-blue, $vatusa-dark-blue, 45%) !default;
+
+// Fonts: the brand guide's web substitutes (Montserrat for body, Poppins for Proxima Nova),
+// self-hosted in fonts/.
+$vatusa-font-fallback: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol" !default;
+$font-family-sans-serif: join(("Montserrat",), $vatusa-font-fallback, comma) !default;
+$vatusa-font-headings: join(("Poppins",), $vatusa-font-fallback, comma) !default;
+$headings-font-family: $vatusa-font-headings !default;
+$headings-font-weight: 600 !default;
+$headings-color: $vatusa-dark-blue !default;
+
+// Bootstrap and Boost. Success, warning and info keep Boost's colours: the guide has none.
+$primary:   $vatusa-dark-blue !default;
+$secondary: $vatusa-border !default;
+$danger:    $vatusa-red !default;
+$body-bg:   $vatusa-page-bg !default;
+$body-color: $vatusa-ink !default;
+$link-color: $vatusa-link !default;
+$link-hover-color: $vatusa-dark-blue !default;
+$card-border-color: $vatusa-muted !default;
+
+// Login page: the left panel is Dark Blue (Boost uses $primary with a photo on top).
+$login-layout-left-bg: $vatusa-dark-blue !default;

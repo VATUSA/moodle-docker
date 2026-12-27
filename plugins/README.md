@@ -31,3 +31,11 @@ Releases from the Moodle plugins directory, MD5-checked against its catalogue. T
 | `qtype_recordrtc` | `plugins/question/type/recordrtc` | 2025092600 | 2.0 for Moodle 5.0+ | `60a89efeb8507a692f3cccc002b2dc31` |
 
 <!-- addon-set:end -->
+
+## Local plugins
+
+Written for the VATUSA Academy, not from the Moodle plugins directory.
+
+| Component | Path | Version | What it is |
+|---|---|---|---|
+| `theme_vatusa` | `plugins/theme/vatusa` | 2026122700 (0.1.0, alpha) | VATUSA Academy theme, a child of Boost. See its README |
