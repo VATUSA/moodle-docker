@@ -57,6 +57,7 @@ One image does three jobs. You pick the job with the container command:
 | `MOODLE_REDIS_HOST` / `_PORT` / `_DB` / `_PASSWORD` / `_PREFIX` / `_TLS` | – | Setting the host turns on Redis sessions |
 | `MOODLE_SMTP_HOSTS` / `_SECURE` / `_AUTHTYPE` / `_USER` / `_PASSWORD` | – | Forces SMTP settings; otherwise they're set in the admin UI |
 | `MOODLE_NOREPLY_ADDRESS` | – | |
+| `MOODLE_NOEMAILEVER` | `false` | `true` stops all outgoing email (`$CFG->noemailever`). Use it on a restored copy of a live site |
 | `MOODLE_DEBUG` | `false` | Developer debugging, shown on the page |
 | `PHP_MEMORY_LIMIT` | `512M` | Other PHP limits: `PHP_UPLOAD_MAX_FILESIZE`, `PHP_POST_MAX_SIZE`, `PHP_MAX_EXECUTION_TIME`, `PHP_OPCACHE_MEMORY`, `PHP_TIMEZONE` |
 | `MOODLE_CRON_KEEPALIVE` | `300` | `moodle-cron`: seconds each cron.php run keeps polling |
@@ -243,6 +244,10 @@ moodledata (without caches, sessions and temp files) while the site is running.
 Schedule it from the host's crontab and copy `deploy/backups/` off the server.
 moodledata includes `secret/key/sodium.key`, which Moodle needs to decrypt
 stored secrets; a database backup without it is incomplete.
+
+To restore a database from another site, set `MOODLE_DB_COLLATION` in `.env` to
+the collation of its tables, so new tables match, and `MOODLE_NOEMAILEVER=true`
+if it's a copy of a live site.
 
 To restore into an empty stack (same `deploy/secrets/`):
 

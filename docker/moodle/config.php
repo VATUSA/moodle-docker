@@ -106,6 +106,11 @@ if ($noreply = $moodleenv('MOODLE_NOREPLY_ADDRESS')) {
     $CFG->noreplyaddress = $noreply;
 }
 
+// Send no email at all, e.g. on a restored copy of a live site with real users.
+if ($moodleenvbool('MOODLE_NOEMAILEVER')) {
+    $CFG->noemailever = true;
+}
+
 if ($moodleenvbool('MOODLE_DEBUG')) {
     $CFG->debug = E_ALL; // DEBUG_DEVELOPER.
     $CFG->debugdisplay = 1;
