@@ -34,6 +34,8 @@ x-moodle: &moodle
     MOODLE_DB_NAME: moodle
     MOODLE_DB_USER: moodle
     MOODLE_DB_PASSWORD_FILE: /run/secrets/db_password
+    MOODLE_DB_COLLATION: ${MOODLE_DB_COLLATION:-utf8mb4_unicode_ci}
+    MOODLE_NOEMAILEVER: ${MOODLE_NOEMAILEVER:-false}
     MOODLE_REDIS_HOST: valkey
     MOODLE_SMTP_HOSTS: ${MOODLE_SMTP_HOSTS:-}
     MOODLE_SMTP_SECURE: ${MOODLE_SMTP_SECURE:-tls}
