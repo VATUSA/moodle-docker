@@ -24,6 +24,9 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+// Moodle 5.3 creates this page hidden and lists it only if the theme replaces or unhides it.
+$settings = new admin_settingpage('themesettingvatusa', get_string('configtitle', 'theme_vatusa'));
+
 if ($ADMIN->fulltree) {
     // Boost's SCSS callbacks read these two settings from the active theme, so they apply here.
     $setting = new admin_setting_scsscode(
